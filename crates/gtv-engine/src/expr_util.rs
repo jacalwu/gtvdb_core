@@ -1,7 +1,7 @@
 //! Helpers for extracting scalar literals from table-function arguments.
 //!
-//! Public because extensions write table functions too — the argument shapes a
-//! `QUANTUM_*` or `crm_alloc` call accepts must match a core `ann` call exactly.
+//! Public because extensions write table functions too — the argument shapes an
+//! extension table function accepts must match a core `ann` call exactly.
 
 use arrow::datatypes::DataType;
 use datafusion::error::{DataFusionError, Result};

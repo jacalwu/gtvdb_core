@@ -17,7 +17,7 @@ use crate::error::Result;
 use crate::hdb::read_parquet_mmap;
 
 /// Default max rows per Parquet row group (~256k). Smaller than parquet-rs'
-/// 1 048 576 default so min/max statistics prune more aggressively on CRM /
+/// 1 048 576 default so min/max statistics prune more aggressively on time-range /
 /// as-of filters.
 pub const DEFAULT_MAX_ROW_GROUP_ROWS: usize = 256 * 1024;
 

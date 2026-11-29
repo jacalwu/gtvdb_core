@@ -95,7 +95,7 @@ jacalwu/gtvdb_ext         （13 个领域扩展 crate + full-pack CLI + gRPC ser
 ```
 gtvdb_core/crates/
 ├── gtv-core        Temporal CSR、bitemporal、endpoint policy、provenance、量子状态元数据
-├── gtv-array       列式 / 时序 kernel（asof、window、window_simd、crm、cr_ead…）
+├── gtv-array       列式 / 时序 kernel（asof、window、window_simd、cr_ead…；CRM 内核已移至 ext）
 ├── gtv-index       ANN：flat / IVF / HNSW，统一 Metric 契约
 ├── gtv-index-store .gtvidx 容器
 ├── gtv-storage     GTVSeg（mmap）、WAL、MemSegment、manifest、delta、observation、GC

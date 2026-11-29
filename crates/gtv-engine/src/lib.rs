@@ -11,10 +11,10 @@
 //!
 //! ```text
 //! gtv-engine (core)                 gtv_ext_lib/ (workloads)
-//!   as_of / ann / knn / graph  <──   banking: crm_alloc, cr_ead_rw, le_*
-//!   dq_gate / cbo_explain      <──   hft:     tick_to_trade, backtest, var
-//!   quantum_state_*            <──   quantum: quantum_knn, quantum_walk
-//!   gtv_extensions()                  crypto/q: token signing, q parser
+//!   as_of / ann / knn / graph  <──   ext: domain table functions
+//!   dq_gate / cbo_explain      <──   ext: domain batch operators
+//!   quantum_state_*            <──   ext: domain state machines
+//!   gtv_extensions()                  ext: custom UDFs
 //! ```
 
 

@@ -36,10 +36,6 @@ gtv-proto = { path = "../gtv-proto" }
 
 [features]
 default = []
-# Exact LP CRM allocator (Phase 3) over the optimizable pool.
-# Enables gtv-array's `crm-lp` feature (pure-Rust microlp backend via good_lp)
-# and the `method = 'lp'` dispatch in crm_alloc / crm_audit.
-crm-lp = ["gtv-array/crm-lp"]
 # Hardware acceleration for exact K-NN and as-of joins. Off by default: the
 # host path is what GPU-less CI exercises, and it is the same path a deployment
 # falls back to when no device is present.

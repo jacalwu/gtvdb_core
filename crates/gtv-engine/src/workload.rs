@@ -30,30 +30,30 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorkloadClass {
     Ingestion,
-    InteractiveAml,
-    RiskBatch,
-    AlmBatch,
-    FtpBatch,
+    Interactive,
+    BatchHigh,
+    BatchNormal,
+    BatchLow,
     IndexBuild,
 }
 
 impl WorkloadClass {
     pub const ALL: [WorkloadClass; 6] = [
         WorkloadClass::Ingestion,
-        WorkloadClass::InteractiveAml,
-        WorkloadClass::RiskBatch,
-        WorkloadClass::AlmBatch,
-        WorkloadClass::FtpBatch,
+        WorkloadClass::Interactive,
+        WorkloadClass::BatchHigh,
+        WorkloadClass::BatchNormal,
+        WorkloadClass::BatchLow,
         WorkloadClass::IndexBuild,
     ];
 
     pub fn as_str(&self) -> &'static str {
         match self {
             WorkloadClass::Ingestion => "ingestion",
-            WorkloadClass::InteractiveAml => "interactive_aml",
-            WorkloadClass::RiskBatch => "risk_batch",
-            WorkloadClass::AlmBatch => "alm_batch",
-            WorkloadClass::FtpBatch => "ftp_batch",
+            WorkloadClass::Interactive => "interactive",
+            WorkloadClass::BatchHigh => "batch_high",
+            WorkloadClass::BatchNormal => "batch_normal",
+            WorkloadClass::BatchLow => "batch_low",
             WorkloadClass::IndexBuild => "index_build",
         }
     }
@@ -62,11 +62,11 @@ impl WorkloadClass {
         match s.trim().to_ascii_lowercase().as_str() {
             "ingestion" => Some(WorkloadClass::Ingestion),
             "interactive" | "interactive_aml" | "aml_interactive" => {
-                Some(WorkloadClass::InteractiveAml)
+                Some(WorkloadClass::Interactive)
             }
-            "risk" | "risk_batch" => Some(WorkloadClass::RiskBatch),
-            "alm" | "alm_batch" => Some(WorkloadClass::AlmBatch),
-            "ftp" | "ftp_batch" => Some(WorkloadClass::FtpBatch),
+            "risk" | "risk_batch" => Some(WorkloadClass::BatchHigh),
+            "alm" | "alm_batch" => Some(WorkloadClass::BatchNormal),
+            "ftp" | "ftp_batch" => Some(WorkloadClass::BatchLow),
             "index" | "index_build" => Some(WorkloadClass::IndexBuild),
             _ => None,
         }
@@ -75,20 +75,20 @@ impl WorkloadClass {
     /// Default priority (higher wins).
     pub fn default_priority(&self) -> u8 {
         match self {
-            WorkloadClass::InteractiveAml => 100,
+            WorkloadClass::Interactive => 100,
             WorkloadClass::Ingestion => 50,
-            WorkloadClass::RiskBatch => 40,
-            WorkloadClass::AlmBatch => 30,
-            WorkloadClass::FtpBatch => 20,
+            WorkloadClass::BatchHigh => 40,
+            WorkloadClass::BatchNormal => 30,
+            WorkloadClass::BatchLow => 20,
             WorkloadClass::IndexBuild => 10,
         }
     }
 
     pub fn default_max_concurrency(&self) -> usize {
         match self {
-            WorkloadClass::InteractiveAml => 4,
+            WorkloadClass::Interactive => 4,
             WorkloadClass::Ingestion => 2,
-            WorkloadClass::RiskBatch => 2,
+            WorkloadClass::BatchHigh => 2,
             _ => 1,
         }
     }
@@ -525,19 +525,19 @@ mod tests {
     fn concurrency_quota_queues_then_admits() {
         let m = WorkloadManager::with_limits(8, 8);
         m.configure(ResourceGroup {
-            class: WorkloadClass::AlmBatch,
+            class: WorkloadClass::BatchNormal,
             max_concurrency: 1,
-            ..ResourceGroup::new(WorkloadClass::AlmBatch)
+            ..ResourceGroup::new(WorkloadClass::BatchNormal)
         });
-        let first = m.admit(WorkloadClass::AlmBatch);
+        let first = m.admit(WorkloadClass::BatchNormal);
         assert!(matches!(first, Admission::Admit { .. }));
-        let second = m.admit(WorkloadClass::AlmBatch);
+        let second = m.admit(WorkloadClass::BatchNormal);
         assert!(matches!(second, Admission::Queue { position: 1 }));
         if let Admission::Admit { id, .. } = first {
             m.release(id);
         }
         assert!(matches!(
-            m.admit(WorkloadClass::AlmBatch),
+            m.admit(WorkloadClass::BatchNormal),
             Admission::Admit { .. }
         ));
     }
@@ -546,18 +546,18 @@ mod tests {
     fn queue_overflow_is_rejected() {
         let m = WorkloadManager::with_limits(8, 1);
         m.configure(ResourceGroup {
-            class: WorkloadClass::FtpBatch,
+            class: WorkloadClass::BatchLow,
             max_concurrency: 1,
-            ..ResourceGroup::new(WorkloadClass::FtpBatch)
+            ..ResourceGroup::new(WorkloadClass::BatchLow)
         });
-        let held = m.admit(WorkloadClass::FtpBatch);
+        let held = m.admit(WorkloadClass::BatchLow);
         assert!(matches!(held, Admission::Admit { .. }));
         assert!(matches!(
-            m.admit(WorkloadClass::FtpBatch),
+            m.admit(WorkloadClass::BatchLow),
             Admission::Queue { .. }
         ));
         assert!(matches!(
-            m.admit(WorkloadClass::FtpBatch),
+            m.admit(WorkloadClass::BatchLow),
             Admission::Reject { .. }
         ));
     }
@@ -571,7 +571,7 @@ mod tests {
             other => panic!("expected admit, got {other:?}"),
         };
         assert!(!token.load(Ordering::Relaxed));
-        let interactive = m.admit(WorkloadClass::InteractiveAml);
+        let interactive = m.admit(WorkloadClass::Interactive);
         assert!(matches!(interactive, Admission::Admit { .. }));
         // The index build was cancelled and recorded.
         assert!(token.load(Ordering::Relaxed), "victim token not tripped");
@@ -584,9 +584,9 @@ mod tests {
     #[test]
     fn same_priority_does_not_preempt() {
         let m = WorkloadManager::with_limits(1, 8);
-        let a = m.admit(WorkloadClass::RiskBatch);
+        let a = m.admit(WorkloadClass::BatchHigh);
         assert!(matches!(a, Admission::Admit { .. }));
-        let b = m.admit(WorkloadClass::AlmBatch); // lower priority than risk
+        let b = m.admit(WorkloadClass::BatchNormal); // lower priority than risk
         assert!(matches!(b, Admission::Queue { .. }));
     }
 
@@ -637,7 +637,7 @@ mod tests {
         let mut worst = Duration::ZERO;
         for _ in 0..20 {
             let t0 = Instant::now();
-            let admitted = m.wait_admit(WorkloadClass::InteractiveAml, Duration::from_millis(500));
+            let admitted = m.wait_admit(WorkloadClass::Interactive, Duration::from_millis(500));
             worst = worst.max(t0.elapsed());
             if let Ok(Admission::Admit { id, .. }) = admitted {
                 m.release(id);
@@ -679,6 +679,6 @@ mod tests {
         assert!(!m.preempt(id));
         let text = m.prometheus();
         assert!(text.contains("gtv_workload_preempted{class=\"index_build\"} 1"));
-        assert!(text.contains("gtv_workload_active{class=\"interactive_aml\"} 0"));
+        assert!(text.contains("gtv_workload_active{class=\"interactive\"} 0"));
     }
 }

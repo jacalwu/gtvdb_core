@@ -672,7 +672,7 @@ impl GtvContext {
 
     /// Register a Parquet file (or directory of Parquet files) as `name` via
     /// DataFusion's [`ListingTable`] / `ParquetExec` — **without** loading the
-    /// whole file into a [`MemTable`]. Prefer this for large CRM / tick tables.
+    /// whole file into a [`MemTable`]. Prefer this for large time-ordered tables.
     ///
     /// Unlike [`Self::register_batches`], the table is **not** seeded into the
     /// HFT kernel registry (no full materialization). Use `CREATE TABLE … AS

@@ -358,7 +358,7 @@ async fn workload_admission_rejects_and_executes() {
     // Interactive queries are admitted and produce rows.
     let out = ctx
         .sql_as(
-            WorkloadClass::InteractiveAml,
+            WorkloadClass::Interactive,
             "SELECT 1 AS one",
             std::time::Duration::from_millis(500),
         )
@@ -368,13 +368,13 @@ async fn workload_admission_rejects_and_executes() {
 
     // Saturate the ftp class, then a second admission must time out.
     let w = ctx.workload();
-    let held = match w.admit(WorkloadClass::FtpBatch) {
+    let held = match w.admit(WorkloadClass::BatchLow) {
         Admission::Admit { id, .. } => id,
         other => panic!("expected admit, got {other:?}"),
     };
     let err = ctx
         .sql_as(
-            WorkloadClass::FtpBatch,
+            WorkloadClass::BatchLow,
             "SELECT 1",
             std::time::Duration::from_millis(20),
         )
@@ -389,7 +389,7 @@ async fn prometheus_exposes_spill_and_workload_metrics() {
     let ctx = GtvContext::new();
     let text = ctx.prometheus();
     assert!(text.contains("gtv_spill_bytes"), "{text}");
-    assert!(text.contains("gtv_workload_active{class=\"interactive_aml\"}"), "{text}");
+    assert!(text.contains("gtv_workload_active{class=\"interactive\"}"), "{text}");
 }
 
 /// B3-6 acceptance: under a mixed load (interactive + index build) the
@@ -410,8 +410,8 @@ async fn mixed_load_slo_report() {
     // contention is real; interactive (priority 100) must preempt them.
     let load_classes = [
         WorkloadClass::Ingestion,
-        WorkloadClass::RiskBatch,
-        WorkloadClass::AlmBatch,
+        WorkloadClass::BatchHigh,
+        WorkloadClass::BatchNormal,
         WorkloadClass::IndexBuild,
     ];
     for class in load_classes {
@@ -459,7 +459,7 @@ async fn mixed_load_slo_report() {
     let mut timeouts = 0usize;
     for _ in 0..N {
         let t0 = Instant::now();
-        match m.wait_admit(WorkloadClass::InteractiveAml, Duration::from_millis(200)) {
+        match m.wait_admit(WorkloadClass::Interactive, Duration::from_millis(200)) {
             Ok(Admission::Admit { id, .. }) => m.release(id),
             _ => timeouts += 1,
         }
@@ -486,7 +486,7 @@ async fn mixed_load_slo_report() {
     println!("  timeouts = {timeouts}");
     println!("  total preempted = {total_preempted}");
     for st in &status {
-        if st.class != WorkloadClass::InteractiveAml {
+        if st.class != WorkloadClass::Interactive {
             println!("    {:<16} preempted={}", st.class.as_str(), st.preempted);
         }
     }
