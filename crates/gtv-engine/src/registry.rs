@@ -1,7 +1,7 @@
 //! Registered resources that compiled kernel plans and table functions bind to.
 //!
 //! A `ResourceRegistry` is just four name → snapshot maps: point-in-time
-//! interval columns, as-of series, temporal graphs for wash-trade detection, and
+//! interval columns, as-of series, temporal graphs, and
 //! raw batches. It lives in the core (not in an extension) because three
 //! unrelated consumers read it:
 //!

@@ -3,7 +3,7 @@
 //! A single-process, best-effort implementation of workload classes, resource
 //! groups, admission control and cooperative preemption (reusing the B1-3
 //! [`CancelToken`]). One big graph query or index build can no longer starve
-//! interactive AML: when the global concurrency budget is full a
+//! interactive queries: when the global concurrency budget is full a
 //! higher-priority class preempts a lower-priority one, and otherwise the
 //! request is explicitly queued or rejected.
 //!

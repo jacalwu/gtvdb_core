@@ -5,7 +5,7 @@
 //! [`crate::graph::NeighborsTableFunction`] and `KhopTableFunction` take only
 //! scalar literals (see `expr_util.rs`: non-literals are rejected with
 //! "arguments must be literals"). A workload that starts from a *set* of
-//! entities — a batch of AML alerts, a CRM customer list, an LE obligor group —
+//! entities — a set of alert entities, a customer list, a counterparty group —
 //! therefore pays one DataFusion parse + plan + collect cycle **per seed**,
 //! while the kernel's own loop costs nanoseconds per edge.
 //!

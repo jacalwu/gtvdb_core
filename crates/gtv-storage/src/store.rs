@@ -1819,7 +1819,7 @@ impl SegmentStore {
     /// Segment classification (`Skip` / `FullHit` / `Scan`) is O(1) per segment
     /// and never opens a segment file.
     ///
-    /// The count has a **zero-scan fast path** (§4.1 of the AML enablement
+    /// The count has a **zero-scan fast path** (§4.1 of the enablement design
     /// doc): when the visible set is exactly a set of `FullHit` baseline
     /// segments with no live delta and no unflushed WAL, every row is active,
     /// a `FullHit` segment cannot contain an interval-split duplicate (its

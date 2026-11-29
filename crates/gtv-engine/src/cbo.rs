@@ -236,7 +236,7 @@ fn scalar_to_value(s: &Scalar, dt: &DataType) -> Option<ScalarValue> {
 /// [`MemTable`](datafusion::datasource::MemTable), whose scan recomputes
 /// statistics from the actual batches, this provider attaches the *catalog*
 /// estimates (row count, min/max, null count, distinct count) to the scan node,
-/// so `EXPLAIN` reports the numbers Risk / AML actually planned against and
+/// so `EXPLAIN` reports the numbers the workload actually planned against and
 /// DataFusion's own optimizers can use them. Stats are read from the shared
 /// [`CboRegistry`] at planning time, so a catalog commit +
 /// `refresh_table_stats` is reflected immediately (never stale).

@@ -12,8 +12,8 @@
 //! | B (Q2) | how much does dense-CSR segment granularity cost? | reports the B/edge crossover that justifies M6-b node-range narrowing |
 //! | C (Q3) | ingest + publish throughput | numbers only — Windows fsync dominates, compare trends |
 //!
-//! Workloads are shaped like the three target use cases (AML flows, CRM
-//! guarantee chains, LE exposure propagation) but are **synthetic** and built
+//! Workloads are shaped like the three target use cases (flow, guarantee-chain,
+//! exposure-propagation shapes) but are **synthetic** and built
 //! in memory. The small store in section C lives in a tempdir outside the
 //! repository; no CSV / .seg / .gtvd / .gtvobs is ever written into the repo.
 //!
@@ -63,7 +63,7 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     sorted[i]
 }
 
-/// A financial account graph: a deterministic ring (so AML cycles exist),
+/// A financial account graph: a deterministic ring (so cycles exist),
 /// random cross-links, three edge types (transfer / guarantee / ownership)
 /// and a mix of finite intervals and open-ended relationships.
 fn financial_graph() -> (TemporalCSR, Vec<EdgeRecord>) {

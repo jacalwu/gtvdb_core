@@ -231,8 +231,8 @@ impl TemporalCSR {
     /// in input-row order. Those two orders are not the same: the build sorts by
     /// `(src, valid_from, valid_to, dst)`. Aligning them by position therefore
     /// happens to work only for already-sorted input, and silently misattributes
-    /// attributes otherwise — a smurfing amount limit applied to the wrong
-    /// transfer is a wrong answer, not a slow one.
+    /// attributes otherwise — an attribute attached to the wrong edge is a
+    /// wrong answer, not a slow one.
     ///
     /// `slot_to_input[i]` is the input row now living at slot `i`; a caller
     /// permutes its columns through it once, at build time.

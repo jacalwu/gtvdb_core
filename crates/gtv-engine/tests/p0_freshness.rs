@@ -1,6 +1,6 @@
 //! G8 / G9 acceptance: a result says which knowledge state it reflects.
 //!
-//! The v3 bank-scenario plan asks one question that a graph engine usually
+//! The v3 scenario plan asks one question that a graph engine usually
 //! cannot answer: "why is the 14:30 transaction missing from the 15:00 report?"
 //! The answer must be a readable watermark, not a shrug — and an empty result
 //! must never be the answer when the graph simply has not been refreshed yet.

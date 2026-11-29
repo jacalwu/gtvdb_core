@@ -2,11 +2,11 @@
 //!
 //! # Why this exists
 //!
-//! `gtv-pattern` already ships a backtracking matcher with built-in AML shapes
-//! (wash-trade rings, ordered temporal paths, diamonds) plus rolling-window and
+//! `gtv-pattern` already ships a backtracking matcher with built-in shape
+//! families (cycles, ordered temporal paths, diamonds) plus rolling-window and
 //! edge-type-sequence constraints. Before this module it had **no SQL exit at
 //! all**: `gtv-engine` did not reference the crate even though it was a
-//! declared dependency. AML cycle detection could only be expressed in Rust.
+//! declared dependency. Cycle detection could only be expressed in Rust.
 //!
 //! This module adds the thinnest possible bridge, in the same shape as the M6
 //! graph operators:
@@ -72,7 +72,7 @@ fn arg_err(signature: &str, what: &str) -> DataFusionError {
 /// table has a fixed, SQL-friendly column layout (`n0..n{k-1}`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MotifShape {
-    /// Cycle back to the start, `v0 -> ... -> v0` (wash-trade ring for len 3).
+    /// Cycle back to the start, `v0 -> ... -> v0` (cycle for len 3).
     Ring(usize),
     /// Ordered temporal path of `n` hops (`n + 1` variables).
     Path(usize),

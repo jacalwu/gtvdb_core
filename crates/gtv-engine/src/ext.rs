@@ -11,28 +11,28 @@
 //! 1. **Register SQL objects** — scalar UDFs, aggregate UDFs, window UDFs and
 //!    table functions — on the session of the [`GtvContext`] it is handed.
 //! 2. **Own its state.** Anything the host used to reach through a
-//!    `GtvContext` field (`crm_policy`, the HFT registry, …) now lives inside
+//!    `GtvContext` field (a policy config, a cache, …) now lives inside
 //!    the extension struct and is recovered with
 //!    [`GtvContext::extension`], so the core struct stays domain-free.
 //!
 //! ```rust,ignore
 //! // In an extension crate:
-//! impl GtvExtension for BankingExtension {
-//!     fn name(&self) -> &'static str { "banking" }
+//! impl GtvExtension for ExampleExtension {
+//!     fn name(&self) -> &'static str { "example" }
 //!     fn version(&self) -> &'static str { env!("CARGO_PKG_VERSION") }
-//!     fn description(&self) -> &'static str { "IRRBB / MA(BS)28 / CRM / AML" }
-//!     fn objects(&self) -> &'static [&'static str] { &["crm_alloc", "crm_audit", "le_exposure"] }
+//!     fn description(&self) -> &'static str { "example workload" }
+//!     fn objects(&self) -> &'static [&'static str] { &["example_udf_a", "example_udf_b", "example_udf_c"] }
 //!
 //!     fn register(&self, ctx: &GtvContext) -> Result<()> {
 //!         let session = ctx.session();
-//!         session.register_udtf("crm_alloc", Arc::new(CrmAllocTableFunction::new(self.maps.clone())));
+//!         session.register_udtf("example_udf_a", Arc::new(ExampleTableFunction::new(self.maps.clone())));
 //!         Ok(())
 //!     }
 //! }
 //!
 //! // In the host:
 //! let ctx = GtvContext::with_extensions(
-//!     ExtensionRegistry::new().with(BankingExtension::default()),
+//!     ExtensionRegistry::new().with(ExampleExtension::default()),
 //! )?;
 //! ```
 //!

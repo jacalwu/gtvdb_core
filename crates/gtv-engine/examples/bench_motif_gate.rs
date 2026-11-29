@@ -5,7 +5,7 @@
 //! answers the only question the perf-first rule allows:
 //!
 //! > does one batched motif query beat N literal-only `motif_from()` calls on
-//! > Q1 (AML wash-trade ring detection), and do the answers agree row-for-row?
+//! > Q1 (ring / cycle detection), and do the answers agree row-for-row?
 //!
 //! | section | question | decision rule |
 //! | :-- | :-- | :-- |
@@ -203,7 +203,7 @@ async fn batch_once_shared(
 }
 
 async fn section_a(ctx: &GtvContext, csr: &TemporalCSR, spec: &MotifSpec) -> bool {
-    println!("\n=== A | Q1 batched wash-trade ring detection (V={V}, ring3) ===");
+    println!("\n=== A | Q1 batched ring / cycle detection (V={V}, ring3) ===");
     println!(
         "{:>7} {:>10} {:>10} {:>11} {:>11} {:>9} {:>9} {:>6}",
         "seeds", "pt p50", "pt p99", "owned us", "shared us", "spd own", "spd shr", "agree"

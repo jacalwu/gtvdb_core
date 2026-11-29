@@ -144,7 +144,7 @@ impl Pattern {
     }
 }
 
-/// A [`Pattern`] plus the AML motif constraints added by prod_p4 D3:
+/// A [`Pattern`] plus the motif constraints added by prod_p4 D3:
 ///
 /// * **rolling window** — every matched edge's event time must fall inside a
 ///   window of at most `max_event_span` units
@@ -369,7 +369,7 @@ pub fn find_windowed_from(
     Ok(matches)
 }
 
-/// True when `pattern` is the 3-cycle `v0 → v1 → v2 → v0` (the wash-trade ring).
+/// True when `pattern` is the 3-cycle `v0 → v1 → v2 → v0`.
 fn is_ring3(pattern: &Pattern) -> bool {
     pattern.num_vars == 3
         && pattern.edges.len() == 3
@@ -516,7 +516,7 @@ fn ring3_from(
 /// Find up to `limit` matches over *all* possible start nodes, at time `valid_at`.
 ///
 /// Allocation-free hot path: a single [`DfsState`] is reused across every start
-/// node, and the 3-cycle (wash-trade) shape is dispatched to a dedicated
+/// node, and the 3-cycle shape is dispatched to a dedicated
 /// recursion-free matcher. [`find_from`] allocates a fresh state (three `Vec`s)
 /// per start, which turns a 500k-node scan into ~1.5M heap allocations.
 pub fn find(

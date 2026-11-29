@@ -1,7 +1,7 @@
 //! P1-4 SQL acceptance: `gtv-pattern` temporal motifs have a SQL exit.
 //!
 //! Before this change `gtv-engine` declared `gtv-pattern` as a dependency but
-//! never referenced it, so AML wash-trade rings could only be matched in Rust.
+//! never referenced it, so rings could only be matched in Rust.
 //! The new UDTFs (`motif` / `motif_from`) and the joinable batch tables
 //! (`gtv_motif_matches` / `gtv_motif_edges`) must be indistinguishable from
 //! the Rust kernel apart from speed. Every test below compares row-for-row.
@@ -24,7 +24,7 @@ use gtv_pattern::{Match, Pattern, WindowedMotif};
 const T: i64 = 100;
 const SEEDS: &[u64] = &[0, 1, 3, 7];
 
-/// Three wash-trade rings plus expired / not-yet-valid edges. Event times are
+/// Three rings plus expired / not-yet-valid edges. Event times are
 /// strictly increasing along each ring so `Pattern::ring(3)` event orders hold.
 /// The 0 -> 3 -> 4 -> 0 ring spans 50 time units, which the 25-unit rolling
 /// window must reject.
@@ -173,7 +173,7 @@ async fn pointwise_udtf_matches_rust_find_from_row_for_row() {
     }
 
     let all = pointwise_motif_from(&ctx, "ring3", SEEDS, 500).await;
-    assert!(!all.is_empty(), "fixture must contain wash-trade rings");
+    assert!(!all.is_empty(), "fixture must contain rings");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

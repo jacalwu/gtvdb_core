@@ -210,8 +210,8 @@ impl GtvContext {
         Self::build(&params)
     }
 
-    /// Build a context with `extensions` installed (banking, HFT, quantum
-    /// compute, …). See [`crate::ext`] for the contract an extension implements.
+    /// Build a context with `extensions` installed (e.g. analytics, trading,
+    /// scientific, …). See [`crate::ext`] for the contract an extension implements.
     pub fn with_extensions(extensions: ExtensionRegistry) -> Result<Self> {
         let (params, _warnings) = GtvParams::load();
         let mut this = Self::build(&params);

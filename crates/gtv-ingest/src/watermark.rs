@@ -12,7 +12,7 @@ pub enum LatePolicy {
     Recompute,
     /// Route it to the dead-letter queue.
     Dlq,
-    /// Count and discard (not recommended for banking).
+    /// Count and discard (not recommended when drops must be auditable).
     Drop,
 }
 

@@ -52,7 +52,7 @@ use std::collections::{HashMap, VecDeque};
 ///
 /// `at` is the logical time the state came into existence — a gate index, a
 /// nanosecond timestamp, a version number. `label` is free-form and is what a
-/// human reads back during reconstruction (`"h q[0]"`, `"aml_flag_set"`, …).
+/// human reads back during reconstruction (`"h q[0]"`, `"flag raised at step 3"`, …).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProvenanceNode {
     pub id: u64,
