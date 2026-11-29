@@ -5,10 +5,20 @@
 //! [`Neighbor::edge_idx`], so a predicate can be pushed into traversal without
 //! widening the hot row or embedding domain semantics in the index.
 //!
-//! Values are `f64` because that is the only floating-point representation
-//! already admissible as a mapped [`Col`]. Enumeration-like attributes (e.g.
-//! currency) are encoded by the caller as stable numeric codes; the names and
-//! decoding tables are a domain concern and stay outside core.
+//! # Two numeric surfaces, on purpose
+//!
+//! [`EdgeAttrs`] stores `f64`. That is the right representation for a quantity
+//! that is only ever *ranked* or *bounded* — "is this transfer small?" — and it
+//! is the only float representation already admissible as a mapped [`Col`].
+//!
+//! [`EdgeAttrsI64`] stores `i64`. Money that a regulatory threshold is compared
+//! against belongs here, because a reporting rule is an *equality or crossing*
+//! question, not a ranking one: `0.1 + 0.2` is not `0.3` in binary floating
+//! point, and a bank that posts `499999.99` must not land on a different side
+//! of the line depending on how the value was accumulated. Enumeration-like
+//! attributes (currency, channel) are encoded by the caller as stable numeric
+//! codes in either surface; the names and decoding tables are a domain concern
+//! and stay outside core.
 
 use std::sync::Arc;
 
@@ -194,7 +204,85 @@ impl EdgeAttrs {
     }
 }
 
-/// Numeric comparison used by [`AttrPred`].
+/// Integer edge attributes, indexed by the CSR's global edge slot.
+///
+/// The `i64` counterpart of [`EdgeAttrs`], with the same null semantics and the
+/// same slot keying. Built for values a threshold is compared against: exact
+/// integers, no rounding, no float boundary.
+#[derive(Debug, Clone)]
+pub struct EdgeAttrsI64 {
+    schema: EdgeAttrSchema,
+    cols: Vec<Col<i64>>,
+    validity: Vec<Vec<u8>>,
+}
+
+impl EdgeAttrsI64 {
+    /// Build a sidecar where every value is valid.
+    pub fn new(schema: EdgeAttrSchema, cols: Vec<Col<i64>>) -> Result<Self> {
+        if cols.len() != schema.len() {
+            return Err(GtvError::Schema(format!(
+                "edge attribute schema has {} columns but {} were supplied",
+                schema.len(),
+                cols.len()
+            )));
+        }
+        if let Some(expected) = cols.first().map(Col::len) {
+            for (i, col) in cols.iter().enumerate() {
+                if col.len() != expected {
+                    return Err(GtvError::Schema(format!(
+                        "edge attribute column {} has {} rows, expected {}",
+                        i,
+                        col.len(),
+                        expected
+                    )));
+                }
+            }
+        }
+        let validity = cols.iter().map(|c| vec![1u8; c.len()]).collect::<Vec<_>>();
+        Ok(Self {
+            schema,
+            cols,
+            validity,
+        })
+    }
+
+    /// Convenience constructor for in-memory columns.
+    pub fn from_vecs(names: &[&str], cols: Vec<Vec<i64>>) -> Result<Self> {
+        let schema = EdgeAttrSchema::new(names.iter().copied())?;
+        Self::new(schema, cols.into_iter().map(Col::Owned).collect::<Vec<_>>())
+    }
+
+    #[inline]
+    pub fn schema(&self) -> &EdgeAttrSchema {
+        &self.schema
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.cols.first().map_or(0, Col::len)
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Value of `col` for the global edge slot `edge_idx`.
+    ///
+    /// Out-of-range slots, unknown columns and null values all return `None`,
+    /// exactly as in [`EdgeAttrs::get`].
+    #[inline]
+    pub fn get(&self, col: u16, edge_idx: u32) -> Option<i64> {
+        let row = edge_idx as usize;
+        let value = *self.cols.get(col as usize)?.get(row)?;
+        if self.validity.get(col as usize)?.get(row) == Some(&0) {
+            return None;
+        }
+        Some(value)
+    }
+}
+
+/// Numeric comparison used by [`AttrPred`] and [`IntAttrPred`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangeOp {
     Eq,
@@ -322,6 +410,123 @@ impl EdgePredicate for AttrPred {
     }
 }
 
+/// Integer counterpart of [`AttrPred`], for thresholds that must be exact.
+///
+/// The operators mean the same thing; the difference is that every comparison
+/// is arithmetic on `i64` instead of `f64`. In particular `Eq` is a real
+/// equality here — this type never has to reason about whether `0.1 + 0.2`
+/// equals `0.3` — which is what makes it usable for a reporting threshold
+/// stated as a fixed amount.
+#[derive(Debug, Clone)]
+pub struct IntAttrPred {
+    attrs: Arc<EdgeAttrsI64>,
+    col: u16,
+    op: RangeOp,
+    lo: i64,
+    hi: i64,
+    /// `RangeOp::Between` only: whether a value exactly at `hi` matches.
+    hi_inclusive: bool,
+}
+
+impl IntAttrPred {
+    pub fn new(attrs: Arc<EdgeAttrsI64>, col: u16, op: RangeOp, lo: i64, hi: i64) -> Result<Self> {
+        if col as usize >= attrs.schema().len() {
+            return Err(GtvError::InvalidArgument(format!(
+                "edge attribute column {col} is out of range (schema has {} columns)",
+                attrs.schema().len()
+            )));
+        }
+        if op == RangeOp::Between && lo > hi {
+            return Err(GtvError::InvalidArgument(format!(
+                "between predicate has lower bound {lo} above upper bound {hi}"
+            )));
+        }
+        Ok(Self {
+            attrs,
+            col,
+            op,
+            lo,
+            hi,
+            hi_inclusive: true,
+        })
+    }
+
+    pub fn eq(attrs: Arc<EdgeAttrsI64>, col: u16, value: i64) -> Result<Self> {
+        Self::new(attrs, col, RangeOp::Eq, value, value)
+    }
+    pub fn gt(attrs: Arc<EdgeAttrsI64>, col: u16, value: i64) -> Result<Self> {
+        Self::new(attrs, col, RangeOp::Gt, value, value)
+    }
+    pub fn gte(attrs: Arc<EdgeAttrsI64>, col: u16, value: i64) -> Result<Self> {
+        Self::new(attrs, col, RangeOp::Gte, value, value)
+    }
+    pub fn lt(attrs: Arc<EdgeAttrsI64>, col: u16, value: i64) -> Result<Self> {
+        Self::new(attrs, col, RangeOp::Lt, value, value)
+    }
+    pub fn lte(attrs: Arc<EdgeAttrsI64>, col: u16, value: i64) -> Result<Self> {
+        Self::new(attrs, col, RangeOp::Lte, value, value)
+    }
+
+    /// `lo <= value < hi`, the half-open band a reporting threshold wants.
+    ///
+    /// Half-open because the upper bound is usually the reporting line itself:
+    /// a value exactly at it is reportable, so it does not belong to the band
+    /// below. `RangeOp::Between` stays inclusive-inclusive for callers that
+    /// already rely on it.
+    pub fn range(attrs: Arc<EdgeAttrsI64>, col: u16, lo: i64, hi: i64) -> Result<Self> {
+        if lo >= hi {
+            return Err(GtvError::InvalidArgument(format!(
+                "attribute band [{lo}, {hi}) is empty"
+            )));
+        }
+        Ok(Self {
+            attrs,
+            col,
+            op: RangeOp::Between,
+            lo,
+            hi,
+            hi_inclusive: false,
+        })
+    }
+
+    #[inline]
+    pub fn col(&self) -> u16 {
+        self.col
+    }
+
+    #[inline]
+    fn compare(&self, value: i64) -> bool {
+        match self.op {
+            RangeOp::Eq => value == self.lo,
+            RangeOp::Gt => value > self.lo,
+            RangeOp::Gte => value >= self.lo,
+            RangeOp::Lt => value < self.lo,
+            RangeOp::Lte => value <= self.lo,
+            RangeOp::Between if self.hi_inclusive => value >= self.lo && value <= self.hi,
+            RangeOp::Between => value >= self.lo && value < self.hi,
+        }
+    }
+}
+
+impl EdgePredicate for IntAttrPred {
+    #[inline]
+    fn keep(&self, edge: &Neighbor) -> bool {
+        let Some(slot) = edge.edge_idx() else {
+            // A predicate that cannot see the value must not assume it is in
+            // band: silence would look like compliance.
+            return false;
+        };
+        self.attrs
+            .get(self.col, slot)
+            .is_some_and(|value| self.compare(value))
+    }
+
+    #[inline]
+    fn needs_edge_identity(&self) -> bool {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,5 +594,49 @@ mod tests {
             1.0
         )
         .is_err());
+    }
+
+    #[test]
+    fn an_integer_band_is_half_open_so_the_threshold_itself_is_excluded() {
+        // 49_999_999 and 50_000_000 minor units are one cent apart; that is the
+        // boundary a reporting threshold cares about, and exactness is the
+        // whole point of the integer surface.
+        let attrs = Arc::new(
+            EdgeAttrsI64::from_vecs(&["amount_minor"], vec![vec![49_999_999, 50_000_000]]).unwrap(),
+        );
+        let band = IntAttrPred::range(attrs.clone(), 0, 0, 50_000_000).unwrap();
+        assert!(
+            band.keep(&neighbor(0)),
+            "one cent below the line is in band"
+        );
+        assert!(!band.keep(&neighbor(1)), "the line itself is not in band");
+        // Inclusive `between` keeps its old meaning.
+        let incl = IntAttrPred::new(attrs.clone(), 0, RangeOp::Between, 0, 50_000_000).unwrap();
+        assert!(incl.keep(&neighbor(1)));
+        assert!(IntAttrPred::range(
+            Arc::new(EdgeAttrsI64::from_vecs(&["a"], vec![vec![]]).unwrap()),
+            0,
+            5,
+            5
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn an_integer_predicate_never_matches_a_missing_value_or_slot() {
+        let attrs = Arc::new(EdgeAttrsI64::from_vecs(&["amount_minor"], vec![vec![1]]).unwrap());
+        let pred = IntAttrPred::eq(attrs, 0, 1).unwrap();
+        assert!(pred.keep(&neighbor(0)));
+        assert!(!pred.keep(&neighbor(1)), "slot past the end");
+        assert!(!pred.keep(&neighbor(u32::MAX)), "no edge identity");
+        assert!(pred.needs_edge_identity());
+    }
+
+    #[test]
+    fn a_missing_column_is_refused_rather_than_read_as_zero() {
+        let attrs = Arc::new(EdgeAttrsI64::from_vecs(&["amount_minor"], vec![vec![1]]).unwrap());
+        assert!(IntAttrPred::eq(attrs.clone(), 3, 0).is_err());
+        assert_eq!(attrs.schema().column("amount_minor"), Some(0));
+        assert_eq!(attrs.len(), 1);
     }
 }

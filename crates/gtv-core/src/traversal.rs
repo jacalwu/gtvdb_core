@@ -305,6 +305,83 @@ impl VisitedSet {
     }
 }
 
+/// Visited-set policy for one bounded walk.
+///
+/// The policy owns the sets instead of borrowing them so that
+/// [`CyclePolicy`] has exactly one interpretation point: every frontier step
+/// asks [`Discovery::accept`], and nothing else consults a visited set. A
+/// caller cannot half-apply a policy, and the "was this dropped because it was
+/// a seed" answer is recorded where the decision is made rather than
+/// reconstructed afterwards from an empty frontier.
+pub struct Discovery {
+    visited: VisitedSet,
+    seeds: VisitedSet,
+    /// Seeds already re-entered. Per-seed, so `Include` stays bounded.
+    reentered: VisitedSet,
+    allow_cycles: bool,
+    /// Hop at which a candidate was dropped *because* it was a seed.
+    cycle_blocked_at: Option<usize>,
+}
+
+impl Discovery {
+    pub fn new(node_count: usize, seeds: &[u64], cycles: CyclePolicy) -> Self {
+        let mut seed_set = VisitedSet::new(node_count);
+        let mut visited = VisitedSet::new(node_count);
+        for &s in seeds {
+            seed_set.mark(s);
+            // `Exclude` keeps the historical behaviour of a seed being
+            // visited from depth 0. `Include` leaves seeds out of the main set:
+            // they are admitted through `reentered`, once each, which is what
+            // makes a closed walk reachable without letting it loop.
+            if cycles == CyclePolicy::Exclude {
+                visited.mark(s);
+            }
+        }
+        Self {
+            visited,
+            seeds: seed_set,
+            reentered: VisitedSet::new(node_count),
+            allow_cycles: cycles == CyclePolicy::Include,
+            cycle_blocked_at: None,
+        }
+    }
+
+    /// Admit `node` at `hop`, or report that it was already reachable.
+    #[inline]
+    pub fn accept(&mut self, node: u64, hop: usize) -> bool {
+        if self.seeds.seen(node) {
+            if self.allow_cycles {
+                let first = self.reentered.mark(node);
+                if first {
+                    // Keeps the pull scan from re-testing this node at every
+                    // later hop; `reentered` is what bounds the walk.
+                    self.visited.mark(node);
+                }
+                return first;
+            }
+            self.cycle_blocked_at.get_or_insert(hop);
+            return false;
+        }
+        self.visited.mark(node)
+    }
+
+    #[inline]
+    pub fn seen(&self, node: u64) -> bool {
+        self.visited.seen(node)
+    }
+
+    /// Hop at which the cycle policy dropped a would-be continuation.
+    pub fn cycle_blocked_at(&self) -> Option<usize> {
+        self.cycle_blocked_at
+    }
+
+    pub fn memory_bytes(&self) -> u64 {
+        self.visited.memory_bytes()
+            + self.seeds.memory_bytes()
+            + self.reentered.memory_bytes()
+    }
+}
+
 /// Thread-safe budget accountant, usable from the rayon-parallel pattern
 /// matcher as well as the sequential BFS.
 ///
@@ -519,6 +596,78 @@ impl BudgetTracker {
     }
 }
 
+/// Whether a bounded k-hop walk may return to one of its own seeds.
+///
+/// The visited set is what makes a bounded walk bounded, and a seed lives in
+/// that set from depth 0. A closed walk — `s -> a -> b -> s` — therefore has no
+/// representation by default: its last step lands on an already-visited node
+/// and is dropped. That is the right default for reachability ("which nodes can
+/// I get to"), and the wrong one for path finding ("which chains of length `k`
+/// exist"), where a chain that happens to close on itself is still a chain.
+///
+/// Choosing the policy is a caller decision, not a traversal detail, so it is
+/// an explicit option rather than a heuristic.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CyclePolicy {
+    /// Seeds start out visited and a node is emitted at most once, so a walk
+    /// that closes back onto its seed is dropped. Historical behaviour.
+    #[default]
+    Exclude,
+    /// Each seed may be re-entered exactly once, which surfaces a closed walk
+    /// as its own terminal. Bounded because the allowance is per seed, not per
+    /// hop: the second return to the same seed is still dropped.
+    Include,
+}
+
+impl CyclePolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Exclude => "exclude",
+            Self::Include => "include",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "exclude" => Some(Self::Exclude),
+            "include" => Some(Self::Include),
+            _ => None,
+        }
+    }
+}
+
+/// Why a walk stopped short of the requested depth.
+///
+/// This is deliberately **not** [`Truncation`]: a truncation is a cap we chose,
+/// an unreachable reason is the graph (or the cycle policy) refusing. Merging
+/// them would make "we ran out of budget" indistinguishable from "there is
+/// nothing there", and the first is a retry while the second is an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnreachableReason {
+    /// No node was reachable at `at_hop`: no path of that length exists from
+    /// these seeds.
+    DepthExhausted { at_hop: usize },
+    /// The only continuation was a return to an already-visited seed, which
+    /// [`CyclePolicy::Exclude`] drops. A path exists — the policy hid it.
+    CycleExcluded { at_hop: usize },
+}
+
+impl UnreachableReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::DepthExhausted { .. } => "depth_exhausted",
+            Self::CycleExcluded { .. } => "cycle_excluded",
+        }
+    }
+
+    /// The hop at which the walk ran out.
+    pub fn at_hop(&self) -> usize {
+        match self {
+            Self::DepthExhausted { at_hop } | Self::CycleExcluded { at_hop } => *at_hop,
+        }
+    }
+}
+
 /// Opt-in knobs for a bounded k-hop traversal.
 ///
 /// Tracking parents costs an extra id per discovered node, so it is off by
@@ -527,6 +676,8 @@ impl BudgetTracker {
 pub struct KhopOpts {
     /// Collect the id of the node that first reached each frontier member.
     pub with_parents: bool,
+    /// Whether a walk may close back onto its own seed.
+    pub cycles: CyclePolicy,
 }
 
 /// Result of a bounded k-hop traversal.
@@ -545,10 +696,32 @@ pub struct KhopResult {
     pub stats: TraversalStats,
     /// `Some` when a cap stopped expansion before the graph was exhausted.
     pub truncation: Option<Truncation>,
+    /// `Some` when the walk ran out of graph before the requested depth.
+    ///
+    /// Empty frontiers alone cannot tell "this subject has no chain that long"
+    /// from "the chain was dropped because it closed on itself"; this field is
+    /// the difference, and a caller that reports a bare zero has to look at it.
+    pub unreachable_reason: Option<UnreachableReason>,
 }
 
 impl KhopResult {
+    /// `true` when some cap stopped expansion before the graph was exhausted.
+    ///
+    /// Says nothing about whether the requested depth was reached; see
+    /// [`Self::complete`] for that.
     pub fn is_complete(&self) -> bool {
+        self.truncation.is_none()
+    }
+
+    /// `true` when the walk finished: no cap cut it short, so `frontiers` is
+    /// the final answer to *this* question.
+    ///
+    /// Independent of [`Self::unreachable_reason`] on purpose. A walk can
+    /// finish completely and still come back empty, and the two ways that
+    /// happens — "nothing is that deep" and "something was there but the cycle
+    /// policy dropped it" — are exactly what the reason field separates. Folding
+    /// the reason into this flag would put the distinction back where it was.
+    pub fn complete(&self) -> bool {
         self.truncation.is_none()
     }
 

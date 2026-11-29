@@ -20,6 +20,7 @@ pub mod receipt;
 pub mod selection;
 pub mod table;
 pub mod temporal;
+pub mod time;
 pub mod traits;
 pub mod traversal;
 pub mod vector_space;
@@ -34,7 +35,7 @@ pub use column::{Col, ColumnError, MappedRegion, Pod};
 pub use csr::{
     CsrColumns, DirectionMode, Neighbor, NeighborStrategy, Neighbors, TemporalCSR, TemporalCsrStats,
 };
-pub use edge_attr::{AttrCol, AttrPred, EdgeAttrSchema, EdgeAttrs, RangeOp};
+pub use edge_attr::{AttrCol, AttrPred, EdgeAttrSchema, EdgeAttrs, EdgeAttrsI64, IntAttrPred, RangeOp};
 pub use endpoint::{
     ActiveNeighbors, EndpointPolicy, EndpointView, NodeLifetime, OPEN_FROM, OPEN_TO,
 };
@@ -59,7 +60,9 @@ pub use selection::{Sel, SelIter, SelRepr, UNBOUND_SNAPSHOT};
 pub use table::{EdgeTable, NodeTable};
 pub use traits::{CustomTemporalOperator, TemporalGraphIndex, VectorHit, VectorIndex};
 pub use traversal::{
-    BudgetTracker, CancelToken, EdgePredicate, KhopOpts, KhopResult, TraversalBudget,
-    TraversalOutcome, TraversalStats, TriState, TruncReason, Truncation, VisitedSet,
+    BudgetTracker, CancelToken, CyclePolicy, Discovery, EdgePredicate, KhopOpts, KhopResult,
+    TraversalBudget, TraversalOutcome, TraversalStats, TriState, TruncReason, Truncation,
+    UnreachableReason, VisitedSet,
 };
 pub use vector_space::{VectorSpace, VectorSpaceBinding, VectorSpaceId};
+pub use time::{Duration, Timestamp, DAYS, HOURS, MINUTES, NANOS_PER_SECOND, SECONDS};

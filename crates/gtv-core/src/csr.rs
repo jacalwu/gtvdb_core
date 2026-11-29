@@ -27,8 +27,8 @@ use crate::selection::Sel;
 use crate::table::edge_schema;
 use crate::traits::TemporalGraphIndex;
 use crate::traversal::{
-    BudgetTracker, CancelToken, EdgePredicate, KhopOpts, KhopResult, TraversalBudget, TruncReason,
-    Truncation, VisitedSet,
+    BudgetTracker, CancelToken, Discovery, EdgePredicate, KhopOpts, KhopResult,
+    TraversalBudget, TruncReason, Truncation, UnreachableReason, VisitedSet,
 };
 
 /// Edges per zone-map chunk.
@@ -929,6 +929,7 @@ impl TemporalCSR {
                 parents: Vec::new(),
                 stats: tracker.stats(0),
                 truncation: tracker.truncation(),
+                unreachable_reason: None,
             });
         }
         let wants_identity = predicate.map(|p| p.needs_edge_identity()).unwrap_or(false);
@@ -937,7 +938,6 @@ impl TemporalCSR {
         // with a live frontier, the result is partial and must say so.
         let hop_capped = k > budget.max_hops;
         let k = k.min(budget.max_hops);
-        let mut visited = VisitedSet::new(self.node_count);
         let mut in_frontier = VisitedSet::new(self.node_count);
 
         let mut current: Vec<u64> = seeds.to_ids();
@@ -954,11 +954,10 @@ impl TemporalCSR {
                 parents: Vec::new(),
                 stats: tracker.stats(0),
                 truncation: tracker.truncation(),
+                unreachable_reason: None,
             });
         }
-        for &s in &current {
-            visited.mark(s);
-        }
+        let mut disc = Discovery::new(self.node_count, &current, opts.cycles);
 
         let avg_degree = if self.node_count == 0 {
             0.0
@@ -1016,10 +1015,11 @@ impl TemporalCSR {
                     &current,
                     valid_at,
                     predicate,
-                    &mut visited,
+                    &mut disc,
                     &mut in_frontier,
                     &tracker,
                     &mut pending_edges,
+                    hop,
                     opts.with_parents,
                 )?
             } else {
@@ -1027,9 +1027,10 @@ impl TemporalCSR {
                     &current,
                     valid_at,
                     predicate,
-                    &mut visited,
+                    &mut disc,
                     &tracker,
                     &mut pending_edges,
+                    hop,
                     opts.with_parents,
                 )?
             };
@@ -1077,7 +1078,7 @@ impl TemporalCSR {
             if !tracker.add_rows(next.len() as u64) {
                 break;
             }
-            let mem = visited.memory_bytes()
+            let mem = disc.memory_bytes()
                 + in_frontier.memory_bytes()
                 + (next.len() as u64 + current.len() as u64) * std::mem::size_of::<u64>() as u64;
             if !tracker.check_memory(mem) {
@@ -1102,11 +1103,28 @@ impl TemporalCSR {
                 observed: k as u64 + 1,
             })
         });
+        // A walk that stops because the next frontier is empty has *answered*
+        // as far as depth goes; what it has not said is why it is empty. When
+        // the cycle policy dropped the only continuation, the answer "no path
+        // this deep" would be false, so the reason is recorded here — the one
+        // place that knows both the depth reached and the policy in force.
+        let unreachable_reason = if truncation.is_some() || frontiers.len() >= k {
+            None
+        } else if disc.cycle_blocked_at() == Some(frontiers.len()) {
+            Some(UnreachableReason::CycleExcluded {
+                at_hop: frontiers.len() + 1,
+            })
+        } else {
+            Some(UnreachableReason::DepthExhausted {
+                at_hop: frontiers.len() + 1,
+            })
+        };
         Ok(KhopResult {
             frontiers,
             parents,
             stats,
             truncation,
+            unreachable_reason,
         })
     }
 
@@ -1142,9 +1160,10 @@ impl TemporalCSR {
         current: &[u64],
         valid_at: i64,
         predicate: Option<&dyn EdgePredicate>,
-        visited: &mut VisitedSet,
+        disc: &mut Discovery,
         tracker: &BudgetTracker,
         pending_edges: &mut u64,
+        hop: usize,
         with_parents: bool,
     ) -> Result<Option<Expansion>> {
         let mut next: Vec<u64> = Vec::new();
@@ -1166,7 +1185,7 @@ impl TemporalCSR {
                         continue;
                     }
                 }
-                if visited.mark(nb.dst) {
+                if disc.accept(nb.dst, hop) {
                     if !tracker.add_nodes(1) {
                         return Ok(None);
                     }
@@ -1193,10 +1212,11 @@ impl TemporalCSR {
         current: &[u64],
         valid_at: i64,
         predicate: Option<&dyn EdgePredicate>,
-        visited: &mut VisitedSet,
+        disc: &mut Discovery,
         in_frontier: &mut VisitedSet,
         tracker: &BudgetTracker,
         pending_edges: &mut u64,
+        hop: usize,
         with_parents: bool,
     ) -> Result<Option<Expansion>> {
         in_frontier.reset();
@@ -1206,7 +1226,7 @@ impl TemporalCSR {
         let mut next: Vec<u64> = Vec::new();
         let mut parents: Vec<u64> = Vec::new();
         for u in 0..self.node_count as u64 {
-            if visited.seen(u) {
+            if disc.seen(u) {
                 continue;
             }
             for nb in reverse.neighbors(u, valid_at)? {
@@ -1240,7 +1260,12 @@ impl TemporalCSR {
                         continue;
                     }
                 }
-                visited.mark(u);
+                // Admitting through the policy keeps `CyclePolicy` in one
+                // place: the pull scan must not decide visibility itself, or
+                // a closed walk would be reachable in one direction only.
+                if !disc.accept(u, hop) {
+                    break;
+                }
                 if !tracker.add_nodes(1) {
                     return Ok(None);
                 }
@@ -1399,7 +1424,7 @@ impl TemporalGraphIndex for TemporalCSR {
 mod tests {
     use super::*;
     use crate::selection::UNBOUND_SNAPSHOT;
-    use crate::traversal::{TriState, TruncReason};
+    use crate::traversal::{CyclePolicy, TriState, TruncReason};
 
     fn sample() -> TemporalCSR {
         TemporalCSR::from_arrays(
@@ -1604,7 +1629,158 @@ mod tests {
     // ---- Opt-in parent tracking -----------------------------------------
 
     fn parent_opts() -> KhopOpts {
-        KhopOpts { with_parents: true }
+        KhopOpts {
+            with_parents: true,
+            ..KhopOpts::default()
+        }
+    }
+
+    fn cycle_opts(cycles: CyclePolicy) -> KhopOpts {
+        KhopOpts {
+            with_parents: true,
+            cycles,
+        }
+    }
+
+    /// A pure `n`-cycle: `0 -> 1 -> ... -> n-1 -> 0`. No chords, so the only
+    /// path of length `n` from node 0 back to node 0 is the ring itself.
+    fn ring(n: u64) -> TemporalCSR {
+        let k = n as usize;
+        let src: Vec<u64> = (0..n).collect();
+        let dst: Vec<u64> = (1..=n).map(|i| i % n).collect();
+        TemporalCSR::from_arrays(
+            &UInt64Array::from(src),
+            &UInt64Array::from(dst),
+            &TimestampNanosecondArray::from(vec![0i64; k]),
+            &TimestampNanosecondArray::from(vec![100i64; k]),
+            &UInt16Array::from(vec![1u16; k]),
+            k,
+        )
+        .unwrap()
+    }
+
+    fn walk(csr: &TemporalCSR, seed: u64, k: usize, opts: &KhopOpts, mode: DirectionMode) -> KhopResult {
+        let sel = Sel::from_ids(UNBOUND_SNAPSHOT, csr.node_count() as u64, [seed]).unwrap();
+        let reverse = if mode == DirectionMode::Push {
+            None
+        } else {
+            Some(csr.transpose().unwrap())
+        };
+        csr.khop_directed_with_opts(
+            &sel,
+            k,
+            0,
+            &TraversalBudget::unlimited(),
+            None,
+            None,
+            reverse.as_ref(),
+            mode,
+            opts,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_closed_walk_is_reachable_only_when_the_policy_allows_it() {
+        // The ring each length: the whole point is that the terminal equals
+        // the seed, which `Exclude` cannot express.
+        for n in [3u64, 4] {
+            let csr = ring(n);
+            let k = n as usize;
+
+            let included = walk(&csr, 0, k, &cycle_opts(CyclePolicy::Include), DirectionMode::Push);
+            let last = included.frontiers.last().expect("k hops walked").values();
+            assert_eq!(
+                last.as_ref(),
+                &[0u64],
+                "ring{n} at k={k} must land back on the seed"
+            );
+            assert_eq!(included.parents.len(), k, "every layer keeps its parent");
+            assert!(included.complete(), "nothing truncated the walk");
+            assert_eq!(included.unreachable_reason, None, "the ring was reached");
+
+            let excluded = walk(&csr, 0, k, &cycle_opts(CyclePolicy::Exclude), DirectionMode::Push);
+            assert_eq!(excluded.frontiers.len(), k - 1, "the closing hop is dropped");
+            assert!(
+                excluded.complete(),
+                "dropping a cycle is not a truncation: the walk finished"
+            );
+            assert_eq!(
+                excluded.unreachable_reason,
+                Some(UnreachableReason::CycleExcluded { at_hop: k }),
+                "ring{n}: an empty frontier here is the policy, not the graph"
+            );
+        }
+    }
+
+    #[test]
+    fn running_out_of_graph_is_reported_as_depth_exhausted_not_as_a_cycle() {
+        let csr = ring(3);
+        for mode in [DirectionMode::Push, DirectionMode::Pull, DirectionMode::Auto] {
+            let r = walk(&csr, 0, 5, &cycle_opts(CyclePolicy::Include), mode);
+            assert!(r.complete(), "{mode:?}");
+            assert_eq!(
+                r.unreachable_reason,
+                Some(UnreachableReason::DepthExhausted { at_hop: 4 }),
+                "{mode:?}: hop 4 has nowhere to go, and that is not a cycle"
+            );
+            assert!(r.reached() > 0, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn pull_and_push_agree_on_the_cycle_policy() {
+        // A policy that only one direction honours would make a ring visible
+        // to `DirectionMode::Push` and invisible to `Pull` — a wrong answer
+        // that depends on an optimisation flag.
+        let csr = ring(3);
+        let pushed = walk(&csr, 0, 3, &cycle_opts(CyclePolicy::Include), DirectionMode::Push);
+        let pulled = walk(&csr, 0, 3, &cycle_opts(CyclePolicy::Include), DirectionMode::Pull);
+        assert_eq!(layers(&pushed), layers(&pulled));
+        assert_eq!(pushed.parents, pulled.parents);
+    }
+
+    #[test]
+    fn the_exclude_default_still_never_re_emits_a_seed() {
+        // The historical contract, restated as a test because the policy field
+        // is new: a default walk must behave exactly as it did before.
+        let csr = ring(3);
+        let r = csr
+            .khop_bounded_ids(
+                &UInt64Array::from(vec![0u64]),
+                3,
+                0,
+                &TraversalBudget::unlimited(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(layers(&r), vec![vec![1], vec![2]]);
+        assert_eq!(KhopOpts::default().cycles, CyclePolicy::Exclude);
+    }
+
+    #[test]
+    fn a_truncated_walk_does_not_claim_an_unreachable_reason() {
+        // Truncation already says why the frontiers stop. Reporting both would
+        // let a caller "handle" a budget cap as if the graph were empty.
+        let csr = ring(6);
+        let sel = Sel::from_ids(UNBOUND_SNAPSHOT, 6, [0u64]).unwrap();
+        let r = csr
+            .khop_directed_with_opts(
+                &sel,
+                6,
+                0,
+                &TraversalBudget::unlimited().with_max_edges(4),
+                None,
+                None,
+                None,
+                DirectionMode::Push,
+                &cycle_opts(CyclePolicy::Include),
+            )
+            .unwrap();
+        assert!(r.truncation.is_some(), "the edge cap tripped");
+        assert_eq!(r.unreachable_reason, None);
+        assert!(!r.complete());
     }
 
     fn layers(r: &KhopResult) -> Vec<Vec<u64>> {
