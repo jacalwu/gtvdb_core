@@ -59,7 +59,7 @@ pub use selection::{Sel, SelIter, SelRepr, UNBOUND_SNAPSHOT};
 pub use table::{EdgeTable, NodeTable};
 pub use traits::{CustomTemporalOperator, TemporalGraphIndex, VectorHit, VectorIndex};
 pub use traversal::{
-    BudgetTracker, CancelToken, EdgePredicate, KhopResult, TraversalBudget, TraversalOutcome,
-    TraversalStats, TriState, TruncReason, Truncation, VisitedSet,
+    BudgetTracker, CancelToken, EdgePredicate, KhopOpts, KhopResult, TraversalBudget,
+    TraversalOutcome, TraversalStats, TriState, TruncReason, Truncation, VisitedSet,
 };
 pub use vector_space::{VectorSpace, VectorSpaceBinding, VectorSpaceId};

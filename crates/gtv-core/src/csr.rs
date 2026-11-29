@@ -27,7 +27,7 @@ use crate::selection::Sel;
 use crate::table::edge_schema;
 use crate::traits::TemporalGraphIndex;
 use crate::traversal::{
-    BudgetTracker, CancelToken, EdgePredicate, KhopResult, TraversalBudget, TruncReason,
+    BudgetTracker, CancelToken, EdgePredicate, KhopOpts, KhopResult, TraversalBudget, TruncReason,
     Truncation, VisitedSet,
 };
 
@@ -173,6 +173,14 @@ pub struct TemporalCSR {
     /// source has no stable address (an unflushed WAL row) carries
     /// [`EdgeRef::UNRESOLVED`].
     origins: Option<Vec<EdgeRef>>,
+}
+
+/// One hop's raw expansion output. `parents` is empty unless requested; when
+/// populated it is strictly parallel to `children` until the caller reorders
+/// both together during sort/dedup.
+struct Expansion {
+    children: Vec<u64>,
+    parents: Vec<u64>,
 }
 
 impl TemporalCSR {
@@ -795,7 +803,34 @@ impl TemporalCSR {
         predicate: Option<&dyn EdgePredicate>,
         cancel: Option<&CancelToken>,
     ) -> Result<KhopResult> {
-        self.khop_directed(
+        self.khop_bounded_with_opts(
+            seeds,
+            k,
+            valid_at,
+            budget,
+            predicate,
+            cancel,
+            &KhopOpts::default(),
+        )
+    }
+
+    /// [`TemporalCSR::khop_bounded`] with explicit traversal options.
+    ///
+    /// With [`KhopOpts::with_parents`] set, the result carries one parent id
+    /// per frontier member, in the same order; otherwise the result is
+    /// byte-for-byte identical to the plain form.
+    #[allow(clippy::too_many_arguments)]
+    pub fn khop_bounded_with_opts(
+        &self,
+        seeds: &Sel,
+        k: usize,
+        valid_at: i64,
+        budget: &TraversalBudget,
+        predicate: Option<&dyn EdgePredicate>,
+        cancel: Option<&CancelToken>,
+        opts: &KhopOpts,
+    ) -> Result<KhopResult> {
+        self.khop_directed_with_opts(
             seeds,
             k,
             valid_at,
@@ -804,6 +839,7 @@ impl TemporalCSR {
             cancel,
             None,
             DirectionMode::Push,
+            opts,
         )
     }
 
@@ -851,6 +887,38 @@ impl TemporalCSR {
         reverse: Option<&TemporalCSR>,
         mode: DirectionMode,
     ) -> Result<KhopResult> {
+        self.khop_directed_with_opts(
+            seeds,
+            k,
+            valid_at,
+            budget,
+            predicate,
+            cancel,
+            reverse,
+            mode,
+            &KhopOpts::default(),
+        )
+    }
+
+    /// [`TemporalCSR::khop_directed`] with explicit traversal options.
+    ///
+    /// Direction choice, budgets and truncation semantics are unchanged. The
+    /// only difference is opt-in parent tracking: the returned
+    /// [`KhopResult::parents`] layer `i` is positionally aligned with frontier
+    /// `i` in both push and pull directions.
+    #[allow(clippy::too_many_arguments)]
+    pub fn khop_directed_with_opts(
+        &self,
+        seeds: &Sel,
+        k: usize,
+        valid_at: i64,
+        budget: &TraversalBudget,
+        predicate: Option<&dyn EdgePredicate>,
+        cancel: Option<&CancelToken>,
+        reverse: Option<&TemporalCSR>,
+        mode: DirectionMode,
+        opts: &KhopOpts,
+    ) -> Result<KhopResult> {
         if let Some(id) = self.snapshot_id {
             seeds.check_against(id)?;
         }
@@ -858,6 +926,7 @@ impl TemporalCSR {
         if !tracker.check_time()? {
             return Ok(KhopResult {
                 frontiers: Vec::new(),
+                parents: Vec::new(),
                 stats: tracker.stats(0),
                 truncation: tracker.truncation(),
             });
@@ -882,6 +951,7 @@ impl TemporalCSR {
         if !tracker.add_nodes(current.len() as u64) {
             return Ok(KhopResult {
                 frontiers: Vec::new(),
+                parents: Vec::new(),
                 stats: tracker.stats(0),
                 truncation: tracker.truncation(),
             });
@@ -897,6 +967,7 @@ impl TemporalCSR {
         };
 
         let mut frontiers = Vec::with_capacity(k);
+        let mut parents = Vec::with_capacity(k);
         let mut pending_edges = 0u64;
         for hop in 0..k {
             tracker.set_hop(hop + 1);
@@ -949,6 +1020,7 @@ impl TemporalCSR {
                     &mut in_frontier,
                     &tracker,
                     &mut pending_edges,
+                    opts.with_parents,
                 )?
             } else {
                 self.push_frontier(
@@ -958,18 +1030,44 @@ impl TemporalCSR {
                     &mut visited,
                     &tracker,
                     &mut pending_edges,
+                    opts.with_parents,
                 )?
             };
             // `None` means a cap tripped mid-expansion: keep what we have and
             // report the truncation instead of discarding the frontiers.
-            let Some(mut next) = expanded else { break };
+            let Some(expanded) = expanded else { break };
 
             if !tracker.add_edges(pending_edges) {
                 break;
             }
             pending_edges = 0;
-            next.sort_unstable();
-            next.dedup();
+            // Children and parents must be reordered together or layer `i`
+            // stops describing frontier `i`. A *stable* sort keeps discovery
+            // order for equal child ids, so dedup retains the first
+            // discoverer's parent instead of an arbitrary later one. The
+            // default path stays on the original child-only sort.
+            let (next, layer) = if opts.with_parents {
+                debug_assert_eq!(expanded.parents.len(), expanded.children.len());
+                let mut pairs: Vec<(u64, u64)> = expanded
+                    .children
+                    .into_iter()
+                    .zip(expanded.parents)
+                    .collect();
+                pairs.sort_by_key(|p: &(u64, u64)| p.0);
+                pairs.dedup_by_key(|p: &mut (u64, u64)| p.0);
+                let mut children = Vec::with_capacity(pairs.len());
+                let mut keepers = Vec::with_capacity(pairs.len());
+                for (child, parent) in pairs {
+                    children.push(child);
+                    keepers.push(parent);
+                }
+                (children, keepers)
+            } else {
+                let mut children = expanded.children;
+                children.sort_unstable();
+                children.dedup();
+                (children, Vec::new())
+            };
             if next.is_empty() {
                 break;
             }
@@ -986,6 +1084,9 @@ impl TemporalCSR {
                 break;
             }
             frontiers.push(UInt64Array::from(next.clone()));
+            if opts.with_parents {
+                parents.push(layer);
+            }
             current = next;
         }
         let stats = tracker.stats(frontiers.len());
@@ -1003,6 +1104,7 @@ impl TemporalCSR {
         });
         Ok(KhopResult {
             frontiers,
+            parents,
             stats,
             truncation,
         })
@@ -1043,8 +1145,10 @@ impl TemporalCSR {
         visited: &mut VisitedSet,
         tracker: &BudgetTracker,
         pending_edges: &mut u64,
-    ) -> Result<Option<Vec<u64>>> {
+        with_parents: bool,
+    ) -> Result<Option<Expansion>> {
         let mut next: Vec<u64> = Vec::new();
+        let mut parents: Vec<u64> = Vec::new();
         for &s in current {
             for nb in self.neighbors(s, valid_at)? {
                 *pending_edges += 1;
@@ -1067,10 +1171,17 @@ impl TemporalCSR {
                         return Ok(None);
                     }
                     next.push(nb.dst);
+                    // `s` is the source of the forward edge s -> nb.dst.
+                    if with_parents {
+                        parents.push(s);
+                    }
                 }
             }
         }
-        Ok(Some(next))
+        Ok(Some(Expansion {
+            children: next,
+            parents,
+        }))
     }
 
     /// Pull step: scan every unvisited node and stop at its first in-neighbour
@@ -1086,12 +1197,14 @@ impl TemporalCSR {
         in_frontier: &mut VisitedSet,
         tracker: &BudgetTracker,
         pending_edges: &mut u64,
-    ) -> Result<Option<Vec<u64>>> {
+        with_parents: bool,
+    ) -> Result<Option<Expansion>> {
         in_frontier.reset();
         for &s in current {
             in_frontier.mark(s);
         }
         let mut next: Vec<u64> = Vec::new();
+        let mut parents: Vec<u64> = Vec::new();
         for u in 0..self.node_count as u64 {
             if visited.seen(u) {
                 continue;
@@ -1132,10 +1245,20 @@ impl TemporalCSR {
                     return Ok(None);
                 }
                 next.push(u);
+                // `nb.dst` is the original forward source (see the check
+                // above), i.e. the parent of `u`. The forward edge slot is not
+                // recoverable from the transpose, so this layer records
+                // parent ids only.
+                if with_parents {
+                    parents.push(nb.dst);
+                }
                 break;
             }
         }
-        Ok(Some(next))
+        Ok(Some(Expansion {
+            children: next,
+            parents,
+        }))
     }
 
     /// Build the transposed (reverse) CSR: every edge `s -> d` becomes `d -> s`
@@ -1476,6 +1599,283 @@ mod tests {
         // 0 is never re-emitted (visited bitmap).
         assert_eq!(f, vec![vec![1], vec![2], vec![3]]);
         assert_eq!(r.stats.rows, 3);
+    }
+
+    // ---- Opt-in parent tracking -----------------------------------------
+
+    fn parent_opts() -> KhopOpts {
+        KhopOpts { with_parents: true }
+    }
+
+    fn layers(r: &KhopResult) -> Vec<Vec<u64>> {
+        r.frontiers.iter().map(|a| a.values().to_vec()).collect()
+    }
+
+    fn assert_aligned(r: &KhopResult) {
+        assert_eq!(
+            r.parents.len(),
+            r.frontiers.len(),
+            "exactly one parent layer per frontier"
+        );
+        for (i, (p, f)) in r.parents.iter().zip(&r.frontiers).enumerate() {
+            assert_eq!(p.len(), f.len(), "layer {i} is misaligned");
+        }
+    }
+
+    /// 0 -> {1,2}; 1 -> {3,9}; 2 -> {4,9}; 3 -> 5; 4 -> 6; 9 -> 7.
+    /// Child 9 has two parents in its layer, so dedup must be exercised.
+    fn diamond() -> TemporalCSR {
+        TemporalCSR::from_arrays(
+            &UInt64Array::from(vec![0u64, 0, 1, 1, 2, 2, 3, 4, 9]),
+            &UInt64Array::from(vec![2u64, 1, 9, 3, 9, 4, 5, 6, 7]),
+            &TimestampNanosecondArray::from(vec![0i64; 9]),
+            &TimestampNanosecondArray::from(vec![100i64; 9]),
+            &UInt16Array::from(vec![1u16; 9]),
+            10,
+        )
+        .unwrap()
+    }
+
+    /// Every reported parent sits in the preceding layer (or the seed set)
+    /// and names a real edge into its child -- i.e. no path is broken.
+    fn assert_paths(csr: &TemporalCSR, seeds: &[u64], r: &KhopResult) {
+        assert_aligned(r);
+        for (hop, layer) in r.parents.iter().enumerate() {
+            for (j, &parent) in layer.iter().enumerate() {
+                let child = r.frontiers[hop].value(j);
+                let prior: Vec<u64> = if hop == 0 {
+                    seeds.to_vec()
+                } else {
+                    r.frontiers[hop - 1].values().to_vec()
+                };
+                assert!(
+                    prior.contains(&parent),
+                    "hop {hop}: parent {parent} of {child} not in {prior:?}"
+                );
+                assert!(
+                    csr.neighbors(parent, 0).unwrap().any(|nb| nb.dst == child),
+                    "hop {hop}: no edge {parent} -> {child}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn khop_parents_reconstruct_three_hop_paths() {
+        let csr = diamond();
+        let seeds = Sel::from_ids(UNBOUND_SNAPSHOT, csr.node_count() as u64, [0u64]).unwrap();
+        let r = csr
+            .khop_bounded_with_opts(
+                &seeds,
+                3,
+                0,
+                &TraversalBudget::unlimited(),
+                None,
+                None,
+                &parent_opts(),
+            )
+            .unwrap();
+
+        assert_eq!(layers(&r), vec![vec![1, 2], vec![3, 4, 9], vec![5, 6, 7]]);
+        // Child 9 is found from 1 before 2; the first discoverer's parent is
+        // the one that survives the sort + dedup of the expansion.
+        assert_eq!(r.parents, vec![vec![0, 0], vec![1, 2, 1], vec![3, 4, 9]]);
+        assert_paths(&csr, &[0], &r);
+    }
+
+    #[test]
+    fn khop_parents_push_pull_and_auto_agree() {
+        let csr = cyclic();
+        let rev = csr.transpose().unwrap();
+        let seeds = Sel::from_ids(UNBOUND_SNAPSHOT, csr.node_count() as u64, [0u64]).unwrap();
+        let run = |mode| {
+            csr.khop_directed_with_opts(
+                &seeds,
+                3,
+                0,
+                &TraversalBudget::unlimited(),
+                None,
+                None,
+                Some(&rev),
+                mode,
+                &parent_opts(),
+            )
+            .unwrap()
+        };
+        let push = run(DirectionMode::Push);
+        let pull = run(DirectionMode::Pull);
+        let auto = run(DirectionMode::Auto);
+
+        for r in [&push, &pull, &auto] {
+            assert_paths(&csr, &[0], r);
+        }
+        // Here every child has a single predecessor in its layer, so all
+        // three directions must name exactly the same parent.
+        assert_eq!(push.parents, vec![vec![0], vec![1], vec![2]]);
+        assert_eq!(pull.parents, push.parents);
+        assert_eq!(auto.parents, push.parents);
+        assert_eq!(layers(&pull), layers(&push));
+        assert_eq!(layers(&auto), layers(&push));
+
+        // With a diamond, push and pull may pick different first discoverers;
+        // whichever they pick must still be a genuine predecessor.
+        let d = diamond();
+        let drev = d.transpose().unwrap();
+        for mode in [
+            DirectionMode::Push,
+            DirectionMode::Pull,
+            DirectionMode::Auto,
+        ] {
+            let r = d
+                .khop_directed_with_opts(
+                    &seeds,
+                    3,
+                    0,
+                    &TraversalBudget::unlimited(),
+                    None,
+                    None,
+                    Some(&drev),
+                    mode,
+                    &parent_opts(),
+                )
+                .unwrap();
+            assert_paths(&d, &[0], &r);
+        }
+    }
+
+    #[test]
+    fn khop_parents_opt_out_preserves_legacy_behaviour() {
+        let csr = cyclic();
+        let seeds = Sel::from_ids(UNBOUND_SNAPSHOT, csr.node_count() as u64, [0u64]).unwrap();
+        let plain = csr
+            .khop_bounded(&seeds, 3, 0, &TraversalBudget::unlimited(), None, None)
+            .unwrap();
+        let opted = csr
+            .khop_bounded_with_opts(
+                &seeds,
+                3,
+                0,
+                &TraversalBudget::unlimited(),
+                None,
+                None,
+                &KhopOpts::default(),
+            )
+            .unwrap();
+        assert!(plain.parents.is_empty());
+        assert!(opted.parents.is_empty());
+        assert_eq!(layers(&plain), layers(&opted));
+        assert_eq!(plain.stats.hops, opted.stats.hops);
+        assert_eq!(plain.reached(), opted.reached());
+        assert_eq!(plain.tri_state(), opted.tri_state());
+
+        let ids = csr
+            .khop_bounded_ids(
+                &UInt64Array::from(vec![0u64]),
+                3,
+                0,
+                &TraversalBudget::unlimited(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(ids.parents.is_empty());
+        assert_eq!(layers(&ids), layers(&plain));
+
+        let rev = csr.transpose().unwrap();
+        let directed = csr
+            .khop_directed(
+                &seeds,
+                3,
+                0,
+                &TraversalBudget::unlimited(),
+                None,
+                None,
+                Some(&rev),
+                DirectionMode::Pull,
+            )
+            .unwrap();
+        assert!(directed.parents.is_empty());
+        assert_eq!(layers(&directed), layers(&plain));
+    }
+
+    #[test]
+    fn khop_parents_boundaries_stay_aligned() {
+        let csr = cyclic();
+        let opts = parent_opts();
+
+        let empty =
+            Sel::from_ids(UNBOUND_SNAPSHOT, csr.node_count() as u64, Vec::<u64>::new()).unwrap();
+        let none = csr
+            .khop_bounded_with_opts(
+                &empty,
+                3,
+                0,
+                &TraversalBudget::unlimited(),
+                None,
+                None,
+                &opts,
+            )
+            .unwrap();
+        assert_aligned(&none);
+        assert!(none.frontiers.is_empty());
+        assert!(none.parents.is_empty());
+
+        let seeds = Sel::from_ids(UNBOUND_SNAPSHOT, csr.node_count() as u64, [0u64]).unwrap();
+        let one = csr
+            .khop_bounded_with_opts(
+                &seeds,
+                1,
+                0,
+                &TraversalBudget::unlimited(),
+                None,
+                None,
+                &opts,
+            )
+            .unwrap();
+        assert_paths(&csr, &[0], &one);
+        assert_eq!(one.parents, vec![vec![0]]);
+
+        let capped = csr
+            .khop_bounded_with_opts(
+                &seeds,
+                3,
+                0,
+                &TraversalBudget::unlimited().with_max_hops(1),
+                None,
+                None,
+                &opts,
+            )
+            .unwrap();
+        assert_paths(&csr, &[0], &capped);
+        assert!(capped.truncation.is_some());
+        assert_eq!(capped.tri_state(), TriState::Incomplete);
+
+        // A cap tripping inside the expansion must not leave a dangling layer.
+        let src = vec![0u64; 100];
+        let dst: Vec<u64> = (1..=100).collect();
+        let wide = TemporalCSR::from_arrays(
+            &UInt64Array::from(src),
+            &UInt64Array::from(dst),
+            &TimestampNanosecondArray::from(vec![0i64; 100]),
+            &TimestampNanosecondArray::from(vec![100i64; 100]),
+            &UInt16Array::from(vec![0u16; 100]),
+            101,
+        )
+        .unwrap();
+        let wide_seeds = Sel::from_ids(UNBOUND_SNAPSHOT, 101, [0u64]).unwrap();
+        let cut = wide
+            .khop_bounded_with_opts(
+                &wide_seeds,
+                1,
+                0,
+                &TraversalBudget::unlimited().with_max_edges(5),
+                None,
+                None,
+                &opts,
+            )
+            .unwrap();
+        assert_aligned(&cut);
+        assert!(cut.truncation.is_some());
     }
 
     #[test]

@@ -519,12 +519,29 @@ impl BudgetTracker {
     }
 }
 
+/// Opt-in knobs for a bounded k-hop traversal.
+///
+/// Tracking parents costs an extra id per discovered node, so it is off by
+/// default: the ordinary traversal path keeps its existing allocation profile.
+#[derive(Debug, Clone, Default)]
+pub struct KhopOpts {
+    /// Collect the id of the node that first reached each frontier member.
+    pub with_parents: bool,
+}
+
 /// Result of a bounded k-hop traversal.
 ///
 /// `frontiers[i]` holds the nodes first reached at hop `i + 1` (sorted, unique).
 #[derive(Debug, Clone)]
 pub struct KhopResult {
     pub frontiers: Vec<arrow::array::UInt64Array>,
+    /// Parallel to `frontiers`: `parents[i][j]` is the id of the frontier
+    /// member (or seed, for hop 0) that first reached `frontiers[i][j]`.
+    ///
+    /// Empty unless the traversal was started with
+    /// [`KhopOpts::with_parents`] set; when non-empty, every layer has exactly
+    /// the length of its frontier counterpart.
+    pub parents: Vec<Vec<u64>>,
     pub stats: TraversalStats,
     /// `Some` when a cap stopped expansion before the graph was exhausted.
     pub truncation: Option<Truncation>,
@@ -554,6 +571,19 @@ impl KhopResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn khop_opts_default_leaves_parent_tracking_off() {
+        let opts = KhopOpts::default();
+        assert!(!opts.with_parents);
+        assert!(
+            KhopOpts {
+                with_parents: true,
+                ..KhopOpts::default()
+            }
+            .with_parents
+        );
+    }
 
     #[test]
     fn visited_set_generation_reset() {
