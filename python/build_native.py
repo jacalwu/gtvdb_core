@@ -260,6 +260,26 @@ def _cargo_command() -> list[str]:
     return ["cargo", "build", "-p", CRATE, "--release"]
 
 
+def _target_dir() -> Path:
+    """Where cargo will actually write, honouring ``CARGO_TARGET_DIR``.
+
+    This script used to look only at ``<repo>/target/release``. With
+    ``CARGO_TARGET_DIR`` set — which is how anyone keeps two copies of this
+    workspace from fighting over one build directory — cargo wrote somewhere
+    else while the script read the old directory, so it copied a *stale*
+    artefact and installed it as if it were the build it had just made. It does
+    not fail: ``target/release`` usually still holds an earlier binary, and the
+    only symptom is a wheel whose compiled engine disagrees with the
+    distribution version it shipped in. That is precisely the drift
+    `gtvdb._local._gtv_native.__version__` is there to expose.
+    """
+    raw = os.environ.get("CARGO_TARGET_DIR")
+    if not raw:
+        return REPO / "target"
+    path = Path(raw)
+    return path if path.is_absolute() else REPO / path
+
+
 def build(*, clean: bool) -> int:
     try:
         env, notes = build_env()
@@ -281,9 +301,13 @@ def build(*, clean: bool) -> int:
         print("error: cargo build failed", file=sys.stderr)
         return result.returncode
 
-    produced = REPO / "target" / "release" / _artefact_name()
+    produced = _target_dir() / "release" / _artefact_name()
     if not produced.exists():
-        print(f"error: expected artefact missing: {produced}", file=sys.stderr)
+        print(
+            f"error: expected artefact missing: {produced}\n"
+            f"       (cargo built into {_target_dir()}; CARGO_TARGET_DIR decides it)",
+            file=sys.stderr,
+        )
         return 3
 
     destination = PACKAGE / _target_name()

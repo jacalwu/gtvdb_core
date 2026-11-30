@@ -79,7 +79,42 @@ jobs:
       # `tee` keeps the full log (the build takes minutes and the interesting
       # line is usually the first error, not the last), and the step below turns
       # those lines into annotations — which are readable without the job log.
+      # The platform tag on Linux is derived from the builder's glibc (PEP 600),
+      # and `ubuntu-latest` is far newer than anything we can ask a user to run:
+      # the 0.2.0 wheel came out as `manylinux_2_43`, which no current
+      # distribution satisfies (Ubuntu 24.04 = 2.39, Debian 12 = 2.36, RHEL 9 =
+      # 2.34). There is no flag that lowers the requirement after the fact — the
+      # `.so` really does reference `GLIBC_2.43` — so the build has to move to an
+      # older userland instead of the tag being talked down. Building inside the
+      # PEP 600 reference image makes the tag both honest and usable:
+      # manylinux_2_28 covers RHEL 8/9, Debian 11/12 and Ubuntu 20.04+.
+      #
+      # Runs as the runner's own uid so nothing in the checkout ends up
+      # root-owned and unreadable by the steps after it, and from a venv because
+      # `/opt/python` is root-owned and pip must not write into it.
+      - name: Build the extension and the wheel (Linux, manylinux_2_28)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -o pipefail
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp/rusthome \
+            -v "$PWD:$PWD" -w "$PWD" \
+            quay.io/pypa/manylinux_2_28_x86_64 \
+            bash -c '
+              set -euo pipefail
+              mkdir -p "$HOME"
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
+              sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.95.0 >/dev/null
+              . "$HOME/.cargo/env"
+              /opt/python/cp312-cp312/bin/python -m venv /tmp/buildvenv
+              /tmp/buildvenv/bin/python -m pip install -q --upgrade pip wheel setuptools
+              /tmp/buildvenv/bin/python python/build_native.py --wheel
+            ' 2>&1 | tee build.log
+
       - name: Build the extension and the wheel
+        if: runner.os != 'Linux'
         shell: bash
         run: |
           set -o pipefail

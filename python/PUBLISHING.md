@@ -155,11 +155,19 @@ missing.
 On Linux the tag is derived from `os.confstr("CS_GNU_LIBC_VERSION")` at build
 time, because claiming a lower glibc than the extension actually references
 turns an install failure into an import failure (`GLIBC_2.43 not found`). The
-current GitHub runner emitted references up to GLIBC 2.43, so its honest tag is
-`manylinux_2_43_x86_64`, not `manylinux_2_34_x86_64`. That is valid on PyPI but
-restricts installation to very new distributions. Broad Linux support requires
-building in a `quay.io/pypa/manylinux_2_28_x86_64` container; no packaging flag
-can lower glibc symbols after the fact.
+tag is therefore only as good as the builder, and `ubuntu-latest` is not a
+usable builder: it emitted references up to GLIBC 2.43, so `0.2.0` shipped as
+`manylinux_2_43_x86_64` and no current distribution could install it (Ubuntu
+24.04 = 2.39, Debian 12 = 2.36, RHEL 9 = 2.34). The workflow now builds the
+Linux wheel inside `quay.io/pypa/manylinux_2_28_x86_64`, so the tag it computes
+(`manylinux_2_28_x86_64`) is simultaneously honest and broad — RHEL 8/9, Debian
+11/12, Ubuntu 20.04+. No packaging flag can lower glibc symbols after the fact;
+only the build environment can.
+
+Building there is a `docker run` inside the job rather than `container:` on the
+job, so `setup-python`, `rust-cache` and `upload-artifact` keep running on the
+host where they are supported, and the build step is the only part that has to
+know about the older userland.
 
 ## Every release
 
@@ -169,7 +177,7 @@ upload itself is the thing being debugged.
 
 ```bash
 # 1. Bump the version — the only place it is written.
-$EDITOR python/gtvdb/_version.py          # __version__ = "0.2.0"
+$EDITOR python/gtvdb/_version.py          # __version__ = "0.2.1"
 
 # 2. Run the gate. Builds in a temp dir, runs the suite, checks metadata,
 #    and refuses if PyPI already has this version.
@@ -177,8 +185,8 @@ python python/check_release.py
 
 # 3a. Tag route: CI builds, verifies the tag against _version.py, publishes
 #     via OIDC, and attaches the artefacts to a GitHub release.
-git commit -am "release python driver 0.2.0"
-git tag py-v0.2.0 && git push origin py-v0.2.0
+git commit -am "release python driver 0.2.1"
+git tag py-v0.2.1 && git push origin py-v0.2.1
 
 # 3b. Local route: build, rehearse on TestPyPI, then upload.
 python python/check_release.py --keep-dist
