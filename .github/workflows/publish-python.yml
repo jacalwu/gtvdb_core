@@ -106,8 +106,15 @@ jobs:
               set -euo pipefail
               mkdir -p "$HOME"
               curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
-              sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.95.0 >/dev/null
+              sh /tmp/rustup.sh -y --profile minimal --default-toolchain none >/dev/null
               . "$HOME/.cargo/env"
+              # Deliberately NOT installing 1.95.0 here: `rust-toolchain.toml`
+              # also asks for rustfmt and clippy, and a pre-installed minimal
+              # toolchain makes rustup add those components to a directory that
+              # already holds them, which fails with
+              #   failed to install component: detected conflict: bin/cargo-fmt
+              # Leaving the toolchain absent lets the file install it once, with
+              # its components, on the first cargo call.
               /opt/python/cp312-cp312/bin/python -m venv /tmp/buildvenv
               /tmp/buildvenv/bin/python -m pip install -q --upgrade pip wheel setuptools
               /tmp/buildvenv/bin/python python/build_native.py --wheel
