@@ -7,10 +7,10 @@
 #   gtv              - the zero-extension REPL (interactive SQL over core crates)
 #   gtv-demo-server  - serve_demo, a protocol-v1 gRPC server for client dev
 #
-#   docker build -t gtvdb-core:0.1.0 .
-#   docker run --rm -it gtvdb-core:0.1.0                 # REPL
+#   docker build -t gtvdb-core:0.2.0 .
+#   docker run --rm -it gtvdb-core:0.2.0                 # REPL
 #   docker run --rm -p 50051:50051 -e GTV_ADDR=0.0.0.0:50051 \
-#       gtvdb-core:0.1.0 gtv-demo-server                 # engine for the driver
+#       gtvdb-core:0.2.0 gtv-demo-server                 # engine for the driver
 #
 # The demo server holds ONE immutable snapshot for protocol development; the
 # production server (gtv-server with a real store) lives in the companion
@@ -41,4 +41,11 @@ VOLUME ["/data"]
 EXPOSE 50051
 # Dispatch so `docker run <image> [gtv|gtv-demo-server]` selects the binary.
 # A fixed ENTRYPOINT ["gtv"] would append the arg to gtv instead of replacing it.
-ENTRYPOINT ["/bin/sh", "-c", "case \"${1:-gtv}\" in gtv|gtv-demo-server) exec \"$@\" ;; *) echo \"unknown binary: $1 (use gtv or gtv-demo-server)\" >&2; exit 2 ;; esac", "sh"]
+#
+# `exec "$@"` alone is wrong for the no-argument case: with `sh -c script sh`,
+# $0 is "sh" and $1 is the first user argument, so a bare `docker run <image>`
+# leaves $@ empty and `exec` with zero operands starts nothing — the container
+# exits 0 having run neither binary. The REPL is the default the header
+# advertises, so the default has to be spelled out. Extra arguments are passed
+# through after the name (`... gtv-demo-server --help`).
+ENTRYPOINT ["/bin/sh", "-c", "cmd=\"${1:-gtv}\"; case \"$cmd\" in gtv|gtv-demo-server) if [ $# -gt 0 ]; then shift; fi; exec \"$cmd\" \"$@\" ;; *) echo \"unknown binary: $cmd (use gtv or gtv-demo-server)\" >&2; exit 2 ;; esac", "sh"]

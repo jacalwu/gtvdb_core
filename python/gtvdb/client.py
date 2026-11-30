@@ -70,8 +70,15 @@ from ._stubs import (
     TriState,
     VersionRequest,
 )
+from ._version import __version__
 
-CLIENT_VERSION = "gtvdb 0.1.0"
+#: What the handshake tells the server this client is. Derived from
+#: `_version.py` rather than written here: the literal used to be a second
+#: source of truth, and it drifted — 0.2.0 announced itself as `gtvdb 0.1.0` on
+#: every `VersionRequest`, so a server-side log attributed 0.2.0 traffic to the
+#: previous release. The distribution's version and the version it claims on the
+#: wire cannot be two facts.
+CLIENT_VERSION = f"gtvdb {__version__}"
 PROTOCOL_VERSION = 1
 DEFAULT_ADDR = "127.0.0.1:50051"
 RECEIPT_METADATA_KEY = "gtv.receipt.json"

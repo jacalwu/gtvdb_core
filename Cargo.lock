@@ -1911,7 +1911,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "gtv-accelerator"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
  "cudarc",
@@ -1924,14 +1924,14 @@ dependencies = [
 
 [[package]]
 name = "gtv-array"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
 ]
 
 [[package]]
 name = "gtv-catalog"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
  "blake3",
@@ -1945,7 +1945,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arrow",
@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
  "serde",
@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-delta"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
  "gtv-core",
@@ -1979,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arrow",
@@ -2006,7 +2006,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-index"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
  "blake3",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-index-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
  "blake3",
@@ -2034,7 +2034,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-ingest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
  "blake3",
@@ -2049,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-params"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sysinfo",
  "thiserror",
@@ -2057,7 +2057,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-pattern"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
  "gtv-core",
@@ -2066,14 +2066,14 @@ dependencies = [
 
 [[package]]
 name = "gtv-pgq"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "gtv-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arrow",
@@ -2090,7 +2090,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
  "blake3",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "gtv-udf"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "wasmtime",
@@ -2117,7 +2117,7 @@ dependencies = [
 
 [[package]]
 name = "gtvpy-local"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow",
  "gtv-engine",
