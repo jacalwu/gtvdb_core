@@ -29,6 +29,7 @@ block. Setting ``PATH``/``INCLUDE``/``LIB`` is all that batch file does anyway.
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import importlib.util
 import os
 import platform
@@ -317,28 +318,61 @@ def build(*, clean: bool) -> int:
     return 0
 
 
-def build_wheel() -> int:
-    """Build the platform wheel for the current interpreter."""
-    # The Linux branch invokes setup.py directly (see below), so it runs in this
-    # interpreter's environment rather than in a build-isolated one. setup.py
-    # subclasses `bdist_wheel`, which needs either setuptools >= 70.1 or the
-    # `wheel` package — and on a bare runner neither is guaranteed. Checking up
-    # front turns a traceback into an install instruction.
-    missing = []
-    if importlib.util.find_spec("wheel") is None:
+def _installed(distribution: str) -> bool:
+    """True when the distribution is installed, not merely importable.
+
+    `find_spec` is the wrong test here. `build_native.py --wheel` runs from
+    `python/`, where a previous `setup.py bdist_wheel` leaves a `build/`
+    directory behind — and `find_spec("build")` answers yes for that namespace
+    directory while `python -m build` itself would then try to execute it and
+    fail. Asking the metadata for a version cannot be fooled by a stray folder.
+    """
+    try:
+        importlib.metadata.version(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    return True
+
+
+def _missing_wheel_tools() -> list[str]:
+    """Name the packages the packaging command needs but this interpreter lacks.
+
+    The two branches of `build_wheel` do not need the same tools, and on a bare
+    runner none of them is guaranteed: the Linux branch runs `setup.py` in this
+    interpreter (so setuptools must be importable), the other branch shells out
+    to `python -m build` (so the `build` package must be). Missing either one
+    used to surface only after the cargo build, as "the wheel step failed".
+    """
+    needed = ["setuptools"]
+    if not sys.platform.startswith("linux"):
+        needed.append("build")
+    missing = [name for name in needed if not _installed(name)]
+    if sys.platform.startswith("linux") and "setuptools" not in missing:
+        # setup.py subclasses `bdist_wheel`, shipped by setuptools >= 70.1 or by
+        # the standalone `wheel` package.
         try:
             from setuptools.command.bdist_wheel import (  # noqa: F401
                 bdist_wheel as _probe,
             )
         except ImportError:
             missing.append("wheel")
+    return missing
+
+
+def _report_missing_wheel_tools(missing: list[str]) -> int:
+    print(
+        f"error: the wheel step needs {', '.join(missing)} installed in this "
+        f"interpreter; run `python -m pip install {' '.join(missing)}` and try again",
+        file=sys.stderr,
+    )
+    return 2
+
+
+def build_wheel() -> int:
+    """Build the platform wheel for the current interpreter."""
+    missing = _missing_wheel_tools()
     if missing:
-        print(
-            f"error: the wheel step needs {', '.join(missing)} installed in this "
-            "interpreter; run `python -m pip install wheel` and try again",
-            file=sys.stderr,
-        )
-        return 2
+        return _report_missing_wheel_tools(missing)
 
     if sys.platform.startswith("linux"):
         # PyPI rejects `linux_x86_64`; the tag must name the glibc floor the
@@ -423,6 +457,14 @@ def main() -> int:
 
     if args.check:
         return check()
+
+    if args.wheel:
+        # Ask the packaging question before the cargo build, not after: the check
+        # is instant, `build` is minutes, and a missing `build` package used to
+        # cost the whole compilation before saying so.
+        missing = _missing_wheel_tools()
+        if missing:
+            return _report_missing_wheel_tools(missing)
 
     code = build(clean=args.clean)
     if code != 0:

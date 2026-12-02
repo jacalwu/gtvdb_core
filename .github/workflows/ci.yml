@@ -202,7 +202,7 @@ jobs:
         # output byte-for-byte against the committed files, so a newer protoc
         # would fail the job for a reason that has nothing to do with the .proto.
         run: |
-          python -m pip install --upgrade pip wheel "grpcio>=1.60" "pyarrow>=14" pandas
+          python -m pip install --upgrade pip "setuptools>=77" wheel "grpcio>=1.60" "pyarrow>=14" pandas
           python -m pip install "grpcio-tools==1.85.3"
       - name: Stubs match crates/gtv-proto/proto/gtvquery.proto
         run: python python/gen_stubs.py --check
@@ -265,13 +265,14 @@ jobs:
         # interop test needs pandas. Installing only pyarrow makes the job fail
         # in `test_dbapi` for a reason that looks unrelated to this job's name.
         #
-        # `wheel` is what `build_native.py --wheel` shells out to (`bdist_wheel`
-        # through the `wheel` package). Without it the Rust build succeeds and
-        # the packaging step then refuses — twenty minutes spent to learn that
-        # one package was missing. `build`/`twine` stay out: this job builds
-        # through `build_native.py`, not through PEP 517.
+        # The packaging tools are platform-dependent, which is why all three are
+        # listed: `build_native.py --wheel` runs `setup.py bdist_wheel` on Linux
+        # (needs setuptools + wheel) and `python -m build --wheel` elsewhere
+        # (needs build). Python 3.12 ships neither setuptools nor build, so this
+        # is not belt-and-braces — omitting one cost a full Rust build on all
+        # three platforms before the packaging step refused to run.
         run: |
-          python -m pip install --upgrade pip wheel "grpcio>=1.60" "pyarrow>=14" pandas
+          python -m pip install --upgrade pip "setuptools>=77" wheel build "grpcio>=1.60" "pyarrow>=14" pandas
       # Same entry point a human runs locally: normalises the lld/sccache/MSVC
       # environment traps, builds, and drops the artefact into gtvdb/_local/.
       - name: Build the extension and the wheel
@@ -286,10 +287,22 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          grep -nE "^(error|error\[)|error: |undefined symbol|ld: |clang: error|LINK : fatal|cannot find|No such file" \
-            build.log 2>/dev/null | head -12 | while IFS= read -r line; do
+          # The patterns cover compiler and linker failures. They do not cover a
+          # Python traceback, which is what a packaging failure looks like — so
+          # when nothing matches, the tail is annotated instead of leaving "exit
+          # code 1" as the entire diagnosis.
+          hits=$(grep -nE "^(error|error\[)|error: |undefined symbol|ld: |clang: error|LINK : fatal|cannot find|No such file" \
+            build.log 2>/dev/null | head -12 || true)
+          if [ -n "$hits" ]; then
+            printf '%s\n' "$hits" | while IFS= read -r line; do
               echo "::error::${line}"
             done
+          else
+            echo "::error::no known error pattern matched; last 25 lines of build.log follow"
+            tail -n 25 build.log 2>/dev/null | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+          fi
       - name: Full suite (remote, in-process, dispatch)
         working-directory: python
         run: python -m unittest discover -s tests -t tests
