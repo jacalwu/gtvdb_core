@@ -1,7 +1,7 @@
 # 公开 API 与协议兼容策略
 
 > 适用：`gtv-core`、`gtv-engine`、`gtv-proto`、`gtv-pgq`（`gtvdb_core` 工作区）
-> 状态：v0.2.0（2026-11-30，首个带 GitHub Release 的版本），尚未发布到 crates.io；扩展仓目前以固定 git rev 依赖。
+> 状态：v0.2.0（2026-12-01 发布，首个带 GitHub Release 的版本），尚未发布到 crates.io；扩展仓目前以固定 git rev 依赖。
 
 ## 1. 为什么要写这份文档
 

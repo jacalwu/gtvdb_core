@@ -64,8 +64,8 @@ docker run --rm -p 50051:50051 -e GTV_ADDR=0.0.0.0:50051 \
   ghcr.io/jacalwu/gtvdb-core:0.2.0 gtv-demo-server                        # 供 Python 驱动以远程方式连接
 ```
 
-Linux x86_64 静态产物见 GitHub Release 的 `v*` tag（`gtv` REPL + `gtv-demo-server`，
-带 SHA256）。镜像里的 `gtv-demo-server` 服务一个不可变快照用于协议开发；带真实存储的
+Linux x86_64 静态产物见 [GitHub Release](https://github.com/jacalwu/gtvdb_core/releases/tag/v0.2.0)
+（`gtv` REPL + `gtv-demo-server`，带 SHA256）。镜像里的 `gtv-demo-server` 服务一个不可变快照用于协议开发；带真实存储的
 生产服务 `gtv-server` 在扩展仓 [`gtvdb_ext`](https://github.com/jacalwu/gtvdb_ext)。
 
 
