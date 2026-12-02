@@ -21,9 +21,19 @@ the three-step loop below.
 
 ### 2. Trusted publishing (once, recommended)
 
-No token is stored anywhere; GitHub mints a short-lived credential per run.
+No token is stored anywhere; GitHub mints a short-lived credential per run. The
+form is the same in both places; what differs is *where* you add it, and getting
+that wrong is what `invalid-publisher` actually means:
 
-- [ ] PyPI → *Your account* → *Publishing* → *Add a pending publisher*:
+- [ ] **If the project already has a release on the index** — `pygtvdb` does —
+      the publisher belongs to the project:
+      <https://pypi.org/manage/project/pygtvdb/settings/publishing/> →
+      *Add a new publisher*. An *account-level pending publisher cannot be created
+      for a name that already exists*.
+- [ ] **If the name has never been uploaded**, use PyPI → *Your account* →
+      *Publishing* → *Add a pending publisher*; a pending publisher reserves the
+      name for this workflow and turns into a real one on the first upload.
+
       | field | value |
       |:--|:--|
       | PyPI project name | `pygtvdb` |
@@ -36,13 +46,17 @@ No token is stored anywhere; GitHub mints a short-lived credential per run.
       Add yourself as a required reviewer on `pypi`: a mis-tagged commit then
       needs a human click before it can burn a version number.
 
-A *pending* publisher works for the very first upload — the project does not
-have to exist yet. That is why no API token is needed even for `0.1.0`. Use a
-token only if you would rather not put OIDC in the path:
+The values must match the workflow byte for byte — PyPI compares them against
+the OIDC claims GitHub sends (`repo:jacalwu/gtvdb_core:environment:pypi`), and a
+mismatch fails the upload before any file is considered. Once the entry exists,
+a failed publish run can be retried with *Re-run failed jobs*; the wheels from
+its build jobs are still there, so nothing is rebuilt.
+
+Use a token only if you would rather not put OIDC in the path:
 
 - [ ] PyPI → *Account settings* → *API tokens* → *Add token*. The first release
       needs an account-scoped token; afterwards re-scope it to the `pygtvdb`
-      project.
+      project — and switch the workflow step to `password: ${{ secrets... }}`.
 
 ### 3. Rehearse on TestPyPI (once per new packaging change)
 
@@ -58,7 +72,7 @@ token only if you would rather not put OIDC in the path:
 - [ ] `git tag py-v0.1.0 && git push origin py-v0.1.0` — the tag must equal
       `gtvdb/_version.py` or the workflow stops at the version check.
 - [ ] Confirm <https://pypi.org/project/pygtvdb/> renders the README, the licence,
-      and the Python 3.9–3.13 classifiers.
+      and the Python 3.10–3.13 classifiers.
 
 ## Where the engine comes from
 
@@ -95,13 +109,19 @@ driver pointless against the production server. Its core pin now carries v1 —
 
 | runner | wheel tag | covers |
 |:--|:--|:--|
-| `ubuntu-latest` | `manylinux_2_34_x86_64` | glibc ≥ 2.34 (Ubuntu 22.04+) |
+| `ubuntu-latest` (in the `manylinux_2_28` image) | `manylinux_2_28_x86_64` | glibc ≥ 2.28: Debian 10+, Ubuntu 20.04+, RHEL 8+ |
 | `windows-latest` | `win_amd64` | Windows 10+ x64 |
 | `macos-latest` | `macosx_*_arm64` | Apple Silicon |
 
-Every wheel is `cp39-abi3`, so one artefact per platform covers Python 3.9–3.13.
+Every wheel is `cp310-abi3`, so one artefact per platform covers Python 3.10–3.13.
 `build_native.py` produces them and CI runs that same script, which is why a
 green pipeline proves the documented local command works.
+
+The Linux tag is not a choice: it is read from the build machine's glibc
+(`cs_GNU_LIBC_VERSION`), so the container decides it, not a flag. That is the
+whole reason the Linux build runs in `manylinux_2_28` — building on the bare
+`ubuntu-latest` runner stamped `manylinux_2_43` on 0.2.0, which no shipping
+distribution could install, and PyPI refusals are permanent per filename.
 
 Intel Macs need `macos-13` added to the matrix; the tag comes from the runner, so
 both architectures can coexist in one release. Linux aarch64 would need an

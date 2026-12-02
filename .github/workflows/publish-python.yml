@@ -12,9 +12,12 @@ name: Publish Python driver
 # machine without a Rust toolchain would try to build one and fail; shipping only
 # per-platform wheels means every install is complete.
 #
-# One-time setup is in python/PUBLISHING.md: PyPI must have a pending publisher
-# naming this workflow and the `pypi` environment below, or the OIDC exchange is
-# rejected before any file is considered.
+# One-time setup is in python/PUBLISHING.md: PyPI must name this workflow and
+# the `pypi` environment below as a trusted publisher for `pygtvdb`, or the OIDC
+# exchange is rejected before any file is considered. For a project that already
+# has a release — `pygtvdb` does — that entry lives in the project's own
+# *Publishing* settings; an account-level *pending* publisher is only accepted
+# for names that have never been uploaded.
 on:
   push:
     tags: ["py-v*"]
