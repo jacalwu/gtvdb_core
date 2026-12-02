@@ -13,7 +13,10 @@ name = "pygtvdb"
 dynamic = ["version"]
 description = "DB-API 2.0 driver for the gtv temporal-graph engine: remote over gRPC, or in-process"
 readme = "README.md"
-requires-python = ">=3.9"
+# 3.9 is not the floor and cannot be: `protobuf>=7.35.1` in dependencies is
+# `requires_python >=3.10`, so claiming 3.9 only turns an impossible resolve
+# into a confusing one. The abi3 tag matches this floor (see setup.py).
+requires-python = ">=3.10"
 license = "Apache-2.0"
 # Must live inside the project root: PEP 639 forbids `..` in these globs, so
 # `python/LICENSE.md` is a byte-for-byte copy of the repository's `LICENSE.md`.
@@ -37,7 +40,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",

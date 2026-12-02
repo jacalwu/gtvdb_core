@@ -33,7 +33,7 @@ pip install "pygtvdb[polars]"      # 需要 to_polars() 时
 
 > **发行名是 `pygtvdb`，导入名是 `gtvdb`**，两者刻意解耦。
 
-wheel 是平台包（`cp39-abi3`，一个平台一个包覆盖 Python 3.9–3.13），因为引擎编在里面——这正是本地模式不需要 Rust 工具链、也不需要容器的原因。如果某个安装里的 wheel 不含引擎，远程模式照常可用，`connect("gtv://local")` 会在调用处抛 `InterfaceError` 并提示重新安装对应平台的包。
+wheel 是平台包（`cp310-abi3`，一个平台一个包覆盖 Python 3.10–3.13），因为引擎编在里面——这正是本地模式不需要 Rust 工具链、也不需要容器的原因。如果某个安装里的 wheel 不含引擎，远程模式照常可用，`connect("gtv://local")` 会在调用处抛 `InterfaceError` 并提示重新安装对应平台的包。
 
 ## 本地模式：什么都不用起
 

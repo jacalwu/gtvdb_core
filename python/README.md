@@ -34,7 +34,7 @@ pip install "pygtvdb[polars]"    # + to_polars()
 > deliberately decoupled.
 
 The wheel is platform-specific (`cp39-abi3`, so one wheel per OS covers Python
-3.9–3.13) because the engine is inside it. That is what makes local mode work
+3.10–3.13) because the engine is inside it. That is what makes local mode work
 without a Rust toolchain or a container. A wheel built without the engine still
 serves remote mode and says so at `connect("gtv://local")` instead of failing
 somewhere deeper.

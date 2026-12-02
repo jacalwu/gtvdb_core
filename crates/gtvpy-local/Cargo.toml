@@ -11,7 +11,7 @@ name = "_gtv_native"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.29", features = ["extension-module", "abi3-py39"] }
+pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"] }
 # Inherit workspace arrow (59, `ipc` enabled). Results cross as Arrow IPC bytes
 # and are decoded to pyarrow on the Python side — no new dependency needed.
 arrow.workspace = true

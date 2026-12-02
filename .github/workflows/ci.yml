@@ -179,14 +179,16 @@ jobs:
       matrix:
         # The floor and the ceiling of the declared `requires-python`.
         #
-        # 3.9 pins its own runner: `ubuntu-latest` is 26.04 now and the
-        # python-versions manifest publishes no 3.9 build for it, so
-        # setup-python fails before the suite runs at all. The floor still has
-        # to be tested on an interpreter that exists somewhere, and 24.04 has
-        # one. Moving the floor to 3.10 instead would be a packaging decision,
-        # not a CI one.
+        # 3.10 not 3.9: `protobuf>=7.35.1` is itself `requires_python >=3.10`
+        # (and so is the pinned grpcio-tools), so a 3.9 leg can only fail in the
+        # install step — it never reaches the suite. The floor moved with the
+        # dependency, not the other way round.
+        #
+        # The floor pins its own runner: `ubuntu-latest` is 26.04, whose
+        # python-versions manifest stops at 3.11, so setup-python would fail
+        # before the suite starts. 24.04 still has 3.10.
         include:
-          - python: "3.9"
+          - python: "3.10"
             os: ubuntu-24.04
           - python: "3.13"
             os: ubuntu-latest

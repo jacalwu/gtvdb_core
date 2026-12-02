@@ -114,10 +114,10 @@ def check_contents(wheel: Path) -> None:
         raise SystemExit(f"error: {wheel.name} carries __pycache__")
 
     # A wheel tagged for the exact interpreter defeats the abi3 build: pyo3 is
-    # configured for cp39-abi3, so the file name must say so.
-    if "cp39-abi3" not in wheel.name:
+    # configured for cp310-abi3, so the file name must say so.
+    if "cp310-abi3" not in wheel.name:
         print(
-            f"warning: {wheel.name} is not tagged cp39-abi3; "
+            f"warning: {wheel.name} is not tagged cp310-abi3; "
             "pip will only install it on one Python version",
             file=sys.stderr,
         )
