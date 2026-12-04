@@ -76,21 +76,49 @@ jobs:
   precheck:
     name: Runner label is configured
     runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
     steps:
-      - name: Require GPU_RUNNER_LABEL (or a dispatch override)
+      - id: check
+        name: Require GPU_RUNNER_LABEL (or a dispatch override)
         env:
           RESOLVED_LABELS: ${{ vars.GPU_RUNNER_LABEL }}
           DISPATCH_LABELS: ${{ inputs.runner_labels }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          if [ -z "$RESOLVED_LABELS" ] && [ -z "$DISPATCH_LABELS" ]; then
+          if [ -n "$RESOLVED_LABELS" ] || [ -n "$DISPATCH_LABELS" ]; then
+            echo "OK: runner labels = ${DISPATCH_LABELS:-$RESOLVED_LABELS}"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A human or a path-filtered push is a direct request for these gates,
+          # so a missing runner is an error: the accelerator code changed and
+          # nothing verified it.
+          if [ "$EVENT" != "schedule" ]; then
             echo "::error::Set repository variable GPU_RUNNER_LABEL (Settings -> Secrets and variables -> Actions -> Variables) to a JSON array of your GPU runner's labels, e.g. [\"self-hosted\",\"linux\",\"gpu\"], or pass runner_labels when dispatching this workflow."
             exit 1
           fi
-          echo "OK: runner labels = ${DISPATCH_LABELS:-$RESOLVED_LABELS}"
+          # The nightly run is the one case that cannot fix itself: it fires
+          # whether or not a GPU runner was ever provisioned. Failing it every
+          # night is permanent red that trains the reader to ignore this
+          # workflow, and the day a runner is added a real regression would be
+          # indistinguishable from the noise. Warn, say so in the summary, and
+          # let the run be neutral.
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "::warning::GPU_RUNNER_LABEL is not set, so the nightly §6 gates did not run."
+          {
+            echo "### §6 CUDA gates skipped"
+            echo ""
+            echo "No GPU runner is configured (\`GPU_RUNNER_LABEL\` is unset), so the"
+            echo "nightly run had nothing to execute. Set the repository variable"
+            echo "(or dispatch with \`runner_labels\`) to make this job real."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   acceptance:
     needs: precheck
+    # Neutral, not red: see the schedule branch above.
+    if: needs.precheck.outputs.skip != 'true'
     name: §6 gates on the GPU runner
     # `vars` / `inputs` / `fromJSON` are all valid in runs-on. The dispatch
     # input wins, then the repository variable, then a documented default.
