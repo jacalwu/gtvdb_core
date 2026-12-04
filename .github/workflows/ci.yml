@@ -260,19 +260,21 @@ jobs:
           # with the lockfile or CI would silently reuse stale objects.
           workspaces: ". -> target"
       - name: Install test dependencies
-        # The suite is one file set: the in-process tests need pyarrow, the
-        # remote ones need grpcio (their fake server is Python), and the pandas
-        # interop test needs pandas. Installing only pyarrow makes the job fail
-        # in `test_dbapi` for a reason that looks unrelated to this job's name.
+        # Read the runtime requirements out of `python/pyproject.toml` instead of
+        # writing them here a second time. The second list had already drifted:
+        # it omitted `protobuf`, which `grpcio` 1.86 no longer pulls in, so the
+        # suite died on `No module named 'google'` — after a twenty-minute Rust
+        # build, in a step whose name blames the driver rather than the
+        # environment. Anything declared as a runtime dependency is needed by
+        # this suite by definition; it imports the package.
         #
-        # The packaging tools are platform-dependent, which is why all three are
-        # listed: `build_native.py --wheel` runs `setup.py bdist_wheel` on Linux
-        # (needs setuptools + wheel) and `python -m build --wheel` elsewhere
-        # (needs build). Python 3.12 ships neither setuptools nor build, so this
-        # is not belt-and-braces — omitting one cost a full Rust build on all
-        # three platforms before the packaging step refused to run.
+        # `pandas` is this job's own addition (the DBAPI interop test needs it).
+        # The packaging tools are platform-dependent: `setuptools` + `wheel` for
+        # the Linux branch of `--wheel` (it runs setup.py directly), `build` for
+        # the other two. Python 3.12 ships none of the three.
         run: |
-          python -m pip install --upgrade pip "setuptools>=77" wheel build "grpcio>=1.60" "pyarrow>=14" pandas
+          python -m pip install --upgrade pip "setuptools>=77" wheel build
+          python -c "import pathlib,subprocess,sys,tomllib; d=tomllib.loads(pathlib.Path('python/pyproject.toml').read_text()); deps=list(d['project']['dependencies'])+['pandas']; print('installing:', deps); subprocess.check_call([sys.executable,'-m','pip','install',*deps])"
       # Same entry point a human runs locally: normalises the lld/sccache/MSVC
       # environment traps, builds, and drops the artefact into gtvdb/_local/.
       - name: Build the extension and the wheel
@@ -305,7 +307,24 @@ jobs:
           fi
       - name: Full suite (remote, in-process, dispatch)
         working-directory: python
-        run: python -m unittest discover -s tests -t tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest discover -s tests -t tests 2>&1 | tee test.log
+      # Same reason as the build: a red suite on a platform you cannot run is
+      # otherwise just "exit code 1". `unittest` prints the interesting part
+      # last, so the tail is what gets annotated.
+      - name: Surface the failing tests
+        if: failure()
+        shell: bash
+        run: |
+          test -f python/test.log || exit 0
+          echo "::error::suite failed; the summary and the last traceback follow"
+          hits=$(grep -E "^(FAIL|ERROR):|^Ran |^(FAILED|OK)" python/test.log | head -20 || true)
+          if [ -n "$hits" ]; then
+            printf '%s\n' "$hits" | while IFS= read -r line; do echo "::error::${line}"; done
+          fi
+          tail -n 30 python/test.log | while IFS= read -r line; do echo "::error::${line}"; done
       # A wheel that builds is not a wheel that works: this installs it into a
       # temp dir and queries through it from outside the source tree.
       - name: The wheel installs and answers a local query
