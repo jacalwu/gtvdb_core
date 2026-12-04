@@ -5,6 +5,17 @@ on:
     branches: [main]
   pull_request:
 
+# One run per ref. Without this, two pushes minutes apart put two full Rust
+# matrices in flight at once, and the scarce runners are the ones that suffer:
+# on 2026-12-04 the macOS leg of a superseded run sat queued for fifteen minutes
+# and was cancelled with `runner_id: 0` — not one step ever started — while the
+# newer run's macOS leg held the machine. Cancelling the older run is the honest
+# version of what already happened, and it stops burning minutes on a tree
+# nobody is waiting for.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
 env:
   CARGO_TERM_COLOR: always
 
