@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -133,6 +134,21 @@ def check_contents(wheel: Path) -> None:
             "after `build_native.py --wheel` (a release gate must not pass "
             "--keep-dist)."
         )
+
+    # A macOS wheel claiming universal2 while holding one slice installs on the
+    # other architecture and fails at import. 0.2.1 shipped exactly that, so the
+    # gate now reads the Mach-O header instead of trusting the file name.
+    if sys.platform == "darwin" and "universal2" in wheel.name:
+        with zipfile.ZipFile(wheel) as archive:
+            head = archive.read(extension[0])[:8]
+        fat = struct.unpack(">I", head[:4])[0] in (0xCAFEBABE, 0xCAFEBABF)
+        if not fat:
+            raise SystemExit(
+                f"error: {wheel.name} is tagged universal2 but {extension[0]} "
+                "is a thin binary; pip installs it on the other architecture and "
+                "the import then fails. Build a universal2 artefact or let "
+                "setup.py narrow the tag."
+            )
 
     print(f"contents ok: {extension[0]} present, {len(names)} files")
 
